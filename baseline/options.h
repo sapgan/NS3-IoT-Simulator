@@ -1,10 +1,16 @@
 #pragma once
+#include <algorithm>
 #include <charconv>
 #include <stdexcept>
 #include <string>
 struct Options {
     std::string radio;
     bool lifecycle=false,outage=false,tcp=false,tamper=false,replay=false;
+    int cryptoUs=0,txNj=0,rxNj=0,blockMs=0,meanMs=0;
+    int scale() const {
+        return std::max({(delay+1)/2,(10+rate-1)/rate,1+(cryptoUs+999)/1000,
+                         1+blockMs/10,1+meanMs/2});
+    }
     int delay=2,rate=10,seed=1,loss=0,extra=0,samples=1;
     static int number(std::string s,int low,int high) {
         int n;
@@ -23,6 +29,11 @@ struct Options {
             else if (arg=="--tcp6") tcp=true;
             else if (arg=="--tamper") tamper=true;
             else if (arg=="--replay") replay=true;
+            else if (key=="--crypto-us") cryptoUs=number(value,0,10000);
+            else if (key=="--tx-nj-byte") txNj=number(value,0,1000000);
+            else if (key=="--rx-nj-byte") rxNj=number(value,0,1000000);
+            else if (key=="--block-ms") blockMs=number(value,0,100);
+            else if (key=="--mean-block-ms") meanMs=number(value,0,100);
             else if (key=="--delay-ms") delay=number(value,1,100);
             else if (key=="--rate-mbps") rate=number(value,1,1000);
             else if (key=="--radio" && (value=="lte"||value=="6lowpan"||value=="zigbee")) radio=value;
@@ -32,6 +43,7 @@ struct Options {
             else if (key=="--loss-ppm") loss=number(value,0,1000000);
             else throw std::invalid_argument("unknown argument: "+arg);
         }
+        if (blockMs && meanMs) throw std::invalid_argument("choose fixed or geometric block time");
         if (tamper && replay) throw std::invalid_argument("replay requires a valid session");
     }
 };

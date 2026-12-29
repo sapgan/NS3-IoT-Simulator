@@ -1,3 +1,4 @@
+#include <random>
 #include "radio.h"
 #include "sensor.h"
 #include "options.h"
@@ -44,6 +45,7 @@ struct Experiment {
     std::map<Id,Id> targets;
     Metrics metrics;
     Options options;
+    std::mt19937 mining;
     int count;
     std::map<Id,Station> nodes;
     std::map<Id,Id> parent;
@@ -68,6 +70,7 @@ struct Experiment {
     }
     Experiment(string mode, Options opts): options(opts), replay(opts.replay), tamper(opts.tamper) {
         RngSeedManager::SetSeed(opts.seed);
+        mining.seed(opts.seed);
         bool tcp=opts.tcp;
         if (mode == "private-test-1") {
             count = 6;
@@ -173,8 +176,16 @@ struct Experiment {
     }
 
     void transmit(Id from,Id to,string frame) {
-        auto& src=nodes.at(from);
         metrics.outbound(from,Id(frame[3]),frame[0],frame.size());
+        if (options.cryptoUs) {
+            Simulator::Schedule(MicroSeconds(options.cryptoUs),&Experiment::wire,this,from,to,frame);
+            return;
+        }
+        wire(from,to,frame);
+    }
+
+    void wire(Id from,Id to,string frame) {
+        auto& src=nodes.at(from);
         if (options.outage && count==6 && to==1 && (frame[0]=='B'||frame[0]=='Y'))
             src.journal.push_back(frame);
         if (src.tcp) return src.tcp->send(frame);
@@ -197,6 +208,7 @@ struct Experiment {
                 ++lost;
                 return;
             }
+            metrics.rxBytes+=raw.size();
             metrics.inbound(id,from,who,raw[0]);
             auto& s = nodes.at(id);
             string body = raw.substr(4,raw.size()-260);
@@ -366,7 +378,16 @@ struct Experiment {
         auto& s = nodes.at(id);
         s.queue.emplace(member,key);
         std::cout<<"enroll "<<+member<<" "<<+id<<"\n";
-        if (s.queue.size()==1) publish(id);
+        if (s.queue.size()==1) mine(id);
+    }
+
+    // Fixed or geometric proposal delay, in 1 ms bins as in the legacy validator.
+    void mine(Id issuer) {
+        int delay=options.blockMs;
+        if (options.meanMs)
+            delay=std::geometric_distribution<int>(1.0/(options.meanMs+1))(mining);
+        metrics.miningMs+=delay;
+        Simulator::Schedule(MilliSeconds(delay),&Experiment::publish,this,issuer);
     }
 
     void publish(Id id) {
@@ -415,7 +436,7 @@ struct Experiment {
         }
         if (issuer==v) {
             s.queue.pop();
-            if (!s.queue.empty()) publish(v);
+            if (!s.queue.empty()) mine(v);
         }
     }
 
@@ -440,7 +461,7 @@ struct Experiment {
 
     std::set<Pair> absent;
     void schedule() {
-        const int scale=std::max((options.delay+1)/2,(10+options.rate-1)/options.rate);
+        const int scale=options.scale();
         if (count==6) {
             for (int v=2; v<=count; ++v)
                 Simulator::Schedule(MilliSeconds(1),[this,v] {
@@ -515,7 +536,7 @@ struct Experiment {
         }
         auto start = options.radio=="zigbee" ? Seconds(7) : (nodes.at(1).tcp || radio) ? Seconds(2) : Seconds(0);
         Simulator::Schedule(start,&Experiment::schedule,this);
-        double duration=(2+options.extra*.02+options.samples*.01-.01)*std::max((options.delay+1)/2,(10+options.rate-1)/options.rate);
+        double duration=(2+options.extra*.02+options.samples*.01-.01)*options.scale();
         Simulator::Stop(start+Seconds(duration));
         Simulator::Run();
         bool ok = missing==absent;
@@ -552,7 +573,7 @@ struct Experiment {
                   << " readings=" << receivedSamples << " duplicates=" << duplicates
                   << " missing=" << missing.size() << " rejected=" << rejected
                   << (ok ? " PASS\n" : " FAIL\n");
-        metrics.report(duration,ok);
+        metrics.report(duration,ok,options.txNj,options.rxNj);
         return ok;
     }
 };
