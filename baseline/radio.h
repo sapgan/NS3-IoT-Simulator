@@ -20,7 +20,7 @@ class Radio {
     ns3::Ptr<ns3::Node> enb;
     ns3::NetDeviceContainer base;
     ns3::Ipv4AddressHelper subnet;
-    ns3::LrWpanHelper pan;
+    std::unique_ptr<ns3::LrWpanHelper> pan;
     std::function<void(Id,std::string)> deliver;
     bool cellular;
 
@@ -35,7 +35,10 @@ public:
     Radio(bool cell,std::function<void(Id,std::string)> callback):
         deliver(std::move(callback)),cellular(cell) {
         using namespace ns3;
-        if (!cellular) return;
+        if (!cellular) {
+            pan=std::make_unique<LrWpanHelper>();
+            return;
+        }
         epc=CreateObject<PointToPointEpcHelper>();
         lte=CreateObject<LteHelper>();
         lte->SetEpcHelper(epc);
@@ -74,8 +77,8 @@ public:
             destinations[id]=InetSocketAddress(iface.GetAddress(1),7777);
         } else {
             mobility.Install(station);
-            auto devices=pan.Install(NodeContainer(device,station));
-            pan.AssociateToPan(devices,100+id);
+            auto devices=pan->Install(NodeContainer(device,station));
+            pan->CreateAssociatedPan(devices,100+id);
             SixLowPanHelper low;
             Ipv6AddressHelper addr;
             std::string prefix="fd00:"+std::to_string(id)+"::";

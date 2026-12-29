@@ -145,7 +145,7 @@ struct Experiment {
             return;
         }
         Ipv4AddressHelper ip;
-        ip.SetBase("10.0.0.0","255.255.255.252");
+        ip.SetBase("192.168.0.0","255.255.255.252");
         for (auto [a,b] : edges) {
             auto iface = ip.Assign(connect(a,b));
             nodes.at(a).address = iface.GetAddress(0);
@@ -562,6 +562,7 @@ int main(int argc,char** argv) {
     try {
         Experiment experiment(argv[1],Options(argc,argv));
         bool ok=experiment.run();
+        experiment.radio.reset();
         Simulator::Destroy();
         return ok ? 0 : 1;
     } catch (const std::exception& e) {
