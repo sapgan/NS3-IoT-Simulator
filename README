@@ -2,7 +2,7 @@
 
   Chapter 5 functional reconstruction (Docker, ns-3.37)
 
-    docker build -t iot-baseline baseline
+    docker build -f baseline/Dockerfile -t iot-baseline .
     docker run --rm --network none iot-baseline
 
   See baseline/README.md for individual experiments, checks and limitations.

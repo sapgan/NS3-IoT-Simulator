@@ -4,7 +4,7 @@ Run from the repository root with Docker Desktop in Linux container mode.
 The build downloads Debian dependencies. Simulation uses only the ns-3 network.
 
 ```powershell
-docker build -t iot-baseline baseline
+docker build -f baseline/Dockerfile -t iot-baseline .
 docker run --rm --network none iot-baseline
 ```
 

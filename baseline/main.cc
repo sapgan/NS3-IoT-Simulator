@@ -1,3 +1,5 @@
+#include "blockchain.h"
+#include <ns3/ipv6-address.h>
 #include "auth.h"
 #include <ns3/core-module.h>
 #include <ns3/internet-module.h>
@@ -15,7 +17,7 @@ struct Station {
     Ipv4Address address;
     Key identity = generate();
     std::map<Id,string> registry, heads, pending, sessions;
-    std::vector<string> blocks;
+    std::map<Id,Blockchain> chains;
     std::set<Id> certified;
 };
 
@@ -219,7 +221,11 @@ struct Experiment {
         if (block.substr(0,32)!=head || !s.registry.emplace(member,block.substr(33)).second)
             throw std::runtime_error("broken chain or duplicate");
         head = hash(block);
-        s.blocks.push_back(block);
+        auto& chain = s.chains[issuer];
+        const double now = Simulator::Now().GetSeconds();
+        blockDataTuple entry{member,issuer,Ipv6Address::GetAny(),block.substr(33),{}};
+        chain.AddBlock(Block(chain.GetBlockchainHeight()+1,issuer,
+            chain.GetCurrentTopBlock()->GetMinerId(),block.size(),now,{{member,entry}},now));
     }
 
     bool run() {
@@ -250,7 +256,14 @@ struct Experiment {
         for (int v=1; v<=count; ++v) {
             auto& s=nodes.at(v);
             if (count==6) ok &= s.certified.size()==5;
-            ok &= s.blocks.size()==parent.size() && s.heads==nodes.at(1).heads;
+            ok &= s.heads==nodes.at(1).heads;
+            size_t records = 0;
+            for (auto& [issuer,chain] : s.chains) {
+                records += chain.GetBlockchainHeight();
+                ok &= chain.GetTotalBlocks()==chain.GetBlockchainHeight()+1;
+                ok &= chain.GetCurrentTopBlock()->GetMinerId()==issuer;
+            }
+            ok &= records==parent.size();
             for (auto [id,p] : parent) ok &= s.registry.at(id)==encode(trusted.at(id));
         }
         for (auto& [id,s] : nodes) {
@@ -260,7 +273,7 @@ struct Experiment {
         if (tamper) ok &= rejected==int(expected.size()) && delivered.empty() && confirmed.empty();
         else ok &= rejected==0 && delivered==expected && confirmed==expected;
         std::cout << "nodes=" << nodes.size() << " links=" << edges.size()
-                  << " records/validator=" << nodes.at(1).blocks.size()
+                  << " records/validator=" << nodes.at(1).registry.size()
                   << " missing=" << missing.size() << " rejected=" << rejected
                   << (ok ? " PASS\n" : " FAIL\n");
         return ok;

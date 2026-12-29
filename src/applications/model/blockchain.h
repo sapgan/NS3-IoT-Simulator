@@ -10,6 +10,7 @@
 #include <vector>
 #include <map>
 #include "ns3/address.h"
+#include "ns3/ipv6-address.h"
 #include <algorithm>
 
 namespace ns3 {
