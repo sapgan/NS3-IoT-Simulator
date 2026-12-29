@@ -1,3 +1,4 @@
+#include "ledger.h"
 #include "transport.h"
 #include "blockchain.h"
 #include <ns3/ipv6-address.h>
@@ -20,6 +21,9 @@ struct Station {
     Key identity = generate();
     std::map<Id,string> registry, heads, pending, sessions;
     std::map<Id,Blockchain> chains;
+    Ballot ballot;
+    std::map<Id,std::vector<string>> history;
+    std::queue<std::pair<Id,string>> queue;
     std::set<Id> certified;
 };
 
@@ -185,7 +189,11 @@ struct Experiment {
         case 'B':
             if (id>count || from>count || owner(who)!=from || Id(body.at(32))!=who)
                 throw std::runtime_error("invalid issuer");
-            append(id,from,body);
+            propose(id,from,body);
+            break;
+        case 'Y':
+            if (id>count || from>count) throw std::runtime_error("invalid vote");
+            vote(id,from,body);
             break;
         case 'Q':
             if (owner(from)!=id || !s.registry.count(from)) throw std::runtime_error("unknown client");
@@ -230,9 +238,44 @@ struct Experiment {
 
     void enroll(Id id, Id member, const string& key) {
         auto& s = nodes.at(id);
-        string block = s.heads.emplace(id,string(32,0)).first->second + char(member) + key;
-        append(id,id,block);
+        s.queue.emplace(member,key);
+        if (s.queue.size()==1) publish(id);
+    }
+
+    void publish(Id id) {
+        auto& s=nodes.at(id);
+        auto [member,key]=s.queue.front();
+        auto leaves=s.history[id];
+        leaves.push_back(char(member)+key);
+        string block=s.heads.emplace(id,string(32,0)).first->second + char(member) + key + merkle(leaves);
         for (int v=1; v<=count; ++v) if (v!=id) send(id,v,'B',member,block);
+        propose(id,id,block);
+    }
+
+    void propose(Id v, Id issuer, const string& block) {
+        auto& s=nodes.at(v);
+        Id member=block.at(32);
+        auto leaves=s.history[issuer];
+        leaves.push_back(char(member)+encode(trusted.at(member)));
+        if (block!=s.heads.emplace(issuer,string(32,0)).first->second + leaves.back() + merkle(leaves)
+            || (count==6 && !s.certified.count(issuer)))
+            throw std::runtime_error("invalid parent, identity or root");
+        if (!s.ballot.propose(issuer,block)) return;
+        auto digest=hash(block);
+        for (int peer=1;peer<=count;++peer) if (peer!=v) send(v,peer,'Y',member,digest);
+        vote(v,v,digest);
+    }
+
+    void vote(Id v,Id voter,const string& digest) {
+        auto& s=nodes.at(v);
+        if (!s.ballot.vote(voter,digest,count)) return;
+        const auto& block=s.ballot.proposals.at(digest);
+        Id issuer=owner(Id(block.at(32)));
+        append(v,issuer,block);
+        if (issuer==v) {
+            s.queue.pop();
+            if (!s.queue.empty()) publish(v);
+        }
     }
 
     void append(Id v, Id issuer, const string& block) {
@@ -241,12 +284,14 @@ struct Experiment {
             throw std::runtime_error("issuer lacks CCA certificate");
         auto& head = s.heads.emplace(issuer,string(32,0)).first->second;
         Id member = block.at(32);
-        if (block.substr(0,32)!=head || !s.registry.emplace(member,block.substr(33)).second)
+        string key=block.substr(33,block.size()-65);
+        s.history[issuer].push_back(char(member)+key);
+        if (block.substr(0,32)!=head || !s.registry.emplace(member,key).second)
             throw std::runtime_error("broken chain or duplicate");
         head = hash(block);
         auto& chain = s.chains[issuer];
         const double now = Simulator::Now().GetSeconds();
-        blockDataTuple entry{member,issuer,Ipv6Address::GetAny(),block.substr(33),{}};
+        blockDataTuple entry{member,issuer,Ipv6Address::GetAny(),key,{}};
         chain.AddBlock(Block(chain.GetBlockchainHeight()+1,issuer,
             chain.GetCurrentTopBlock()->GetMinerId(),block.size(),now,{{member,entry}},now));
     }
