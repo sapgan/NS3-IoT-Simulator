@@ -4,7 +4,7 @@
 #include <string>
 struct Options {
     std::string radio;
-    bool tcp=false,tamper=false,replay=false;
+    bool outage=false,tcp=false,tamper=false,replay=false;
     int delay=2,rate=10,seed=1,loss=0,extra=0,samples=1;
     static int number(std::string s,int low,int high) {
         int n;
@@ -18,7 +18,8 @@ struct Options {
             std::string arg=argv[i];
             auto key=arg.substr(0,arg.find('='));
             auto value=arg.substr(key.size()+(key.size()<arg.size()));
-            if (arg=="--tcp6") tcp=true;
+            if (arg=="--outage") outage=true;
+            else if (arg=="--tcp6") tcp=true;
             else if (arg=="--tamper") tamper=true;
             else if (arg=="--replay") replay=true;
             else if (key=="--delay-ms") delay=number(value,1,100);

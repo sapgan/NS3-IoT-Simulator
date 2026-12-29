@@ -33,6 +33,8 @@ struct Station {
     std::map<Id,std::vector<string>> history;
     std::queue<std::pair<Id,string>> queue;
     std::set<Id> certified;
+    std::vector<string> journal;
+    std::map<std::pair<Id,string>,string> orphans;
 };
 
 struct Experiment {
@@ -53,6 +55,8 @@ struct Experiment {
     int rejected = 0;
     int forwarded = 0;
     bool tamper;
+    bool offline=false;
+    int lost=0,recovered=0;
 
     Id owner(Id n) const {
         while (n > count) n = parent.at(n);
@@ -79,6 +83,8 @@ struct Experiment {
             expected = {{100,107},{102,101}};
         } else throw std::invalid_argument("unknown scenario");
 
+        if (opts.outage && (count==4 || opts.extra))
+            throw std::invalid_argument("outage fixture requires original private or layered topology");
         int last=parent.rbegin()->first;
         for (int i=1;i<=opts.extra;++i) {
             Id id=last+i;
@@ -161,6 +167,8 @@ struct Experiment {
     void transmit(Id from,Id to,string frame) {
         auto& src=nodes.at(from);
         metrics.outbound(from,Id(frame[3]),frame[0],frame.size());
+        if (options.outage && count==6 && to==1 && (frame[0]=='B'||frame[0]=='Y'))
+            src.journal.push_back(frame);
         if (src.tcp) return src.tcp->send(frame);
         auto packet = Create<Packet>(bytes(frame),frame.size());
         if (src.socket->SendTo(packet,0,InetSocketAddress(nodes.at(to).address,5555)) < 0)
@@ -177,6 +185,10 @@ struct Experiment {
     void handle(Id id,const string& raw) {
             if (raw.size()<260 || Id(raw[2])!=id) throw std::runtime_error("invalid frame");
             Id from = raw[1], who = raw[3];
+            if (offline && ((count==6 && id==1) || (count==2 && id==3 && raw[0]=='G'))) {
+                ++lost;
+                return;
+            }
             metrics.inbound(id,from,who,raw[0]);
             auto& s = nodes.at(id);
             string body = raw.substr(4,raw.size()-260);
@@ -199,6 +211,22 @@ struct Experiment {
             return;
         }
         switch (op) {
+        case 'H': // Rejoin: request the missing signed proposals and votes.
+            if (!options.outage || count!=6 || from!=1 || id>count)
+                throw std::runtime_error("unexpected sync request");
+            for (const auto& frame:s.journal) {
+                ++recovered;
+                if (s.tcp) s.tcp->send(frame);
+                else {
+                    auto copy=frame;
+                    auto p=Create<Packet>(bytes(copy),copy.size());
+                    if (s.socket->SendTo(p,0,InetSocketAddress(nodes.at(1).address,5555))<0)
+                        throw std::runtime_error("sync failed");
+                }
+                metrics.bytes+=frame.size();
+                ++metrics.sent;
+            }
+            break;
         case 'C': // The CCA authorizes validator identities before enrollment.
             if (count!=6 || id!=1 || from>count || who!=from || body!=encode(k))
                 throw std::runtime_error("bad certification request");
@@ -322,6 +350,12 @@ struct Experiment {
     void propose(Id v, Id issuer, const string& block) {
         auto& s=nodes.at(v);
         Id member=block.at(32);
+        auto previous=block.substr(0,32);
+        if (s.ballot.locks.count({issuer,previous})) return;
+        if (s.heads.emplace(issuer,string(32,0)).first->second!=previous) {
+            s.orphans.emplace(std::make_pair(issuer,previous),block);
+            return;
+        }
         auto leaves=s.history[issuer];
         leaves.push_back(char(member)+encode(trusted.at(member)));
         if (block!=s.heads.emplace(issuer,string(32,0)).first->second + leaves.back() + merkle(leaves)
@@ -339,6 +373,12 @@ struct Experiment {
         const auto& block=s.ballot.proposals.at(digest);
         Id issuer=owner(Id(block.at(32)));
         append(v,issuer,block);
+        auto it=s.orphans.find({issuer,digest});
+        if (it!=s.orphans.end()) {
+            auto next=it->second;
+            s.orphans.erase(it);
+            propose(v,issuer,next);
+        }
         if (issuer==v) {
             s.queue.pop();
             if (!s.queue.empty()) publish(v);
@@ -372,6 +412,21 @@ struct Experiment {
                 Simulator::Schedule(MilliSeconds(1),[this,v] {
                     send(v,1,'C',v,encode(nodes.at(v).identity));
                 });
+        }
+        if (options.outage) {
+            Simulator::Schedule(MilliSeconds(32*scale),[this]{ offline=true; });
+            Simulator::Schedule(MilliSeconds(235*scale),[this]{
+                offline=false;
+                if (count==6) {
+                    for (int v=2;v<=count;++v) send(1,v,'H',1);
+                } else {
+                    // Reconnect gateway 3's children and retry their failed registrations.
+                    for (Id child:{4,5,6}) {
+                        send(child,3,'G',child,encode(nodes.at(child).identity));
+                        ++recovered;
+                    }
+                }
+            });
         }
         int t=20;
         for (auto [id,p] : parent) {
@@ -407,10 +462,15 @@ struct Experiment {
         Simulator::Stop(start+Seconds(duration));
         Simulator::Run();
         bool ok = missing==absent;
+        if (options.outage) {
+            std::cout<<"outage lost="<<lost<<" retransmitted="<<recovered<<"\n";
+            ok &= lost>0 && recovered>=lost;
+        }
         ok &= forwarded==(count==2 ? 6+options.extra : 0);
         for (int v=1; v<=count; ++v) {
             auto& s=nodes.at(v);
             if (count==6) ok &= s.certified.size()==5;
+            ok &= s.orphans.empty();
             ok &= s.heads==nodes.at(1).heads;
             size_t records = 0;
             for (auto& [issuer,chain] : s.chains) {
