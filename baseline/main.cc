@@ -1,3 +1,6 @@
+#include "options.h"
+#include "metrics.h"
+#include <ns3/error-model.h>
 #include "payload.h"
 #include "ledger.h"
 #include "transport.h"
@@ -29,6 +32,8 @@ struct Station {
 };
 
 struct Experiment {
+    Metrics metrics;
+    Options options;
     int count;
     std::map<Id,Station> nodes;
     std::map<Id,Id> parent;
@@ -46,7 +51,9 @@ struct Experiment {
         while (n > count) n = parent.at(n);
         return n;
     }
-    Experiment(string mode, bool corrupt, bool tcp): tamper(corrupt) {
+    Experiment(string mode, Options opts): options(opts), replay(opts.replay), tamper(opts.tamper) {
+        RngSeedManager::SetSeed(opts.seed);
+        bool tcp=opts.tcp;
         if (mode == "private-test-1") {
             count = 6;
             for (int i=1; i<=count; ++i)
@@ -77,14 +84,24 @@ struct Experiment {
             trusted[id] = decode(encode(s.identity));
         }
         PointToPointHelper link;
-        link.SetDeviceAttribute("DataRate",StringValue("10Mbps"));
-        link.SetChannelAttribute("Delay",StringValue("2ms"));
+        link.SetDeviceAttribute("DataRate",StringValue(std::to_string(opts.rate)+"Mbps"));
+        link.SetChannelAttribute("Delay",TimeValue(MilliSeconds(opts.delay)));
+        auto connect=[&](Id a,Id b) {
+            auto devices=link.Install(nodes.at(a).node,nodes.at(b).node);
+            if (opts.loss) for (auto it=devices.Begin();it!=devices.End();++it) {
+                auto err=CreateObject<RateErrorModel>();
+                err->SetUnit(RateErrorModel::ERROR_UNIT_PACKET);
+                err->SetRate(opts.loss/1e6);
+                (*it)->SetAttribute("ReceiveErrorModel",PointerValue(err));
+            }
+            return devices;
+        };
         if (tcp) {
             std::map<Id,std::map<Id,Ipv6Address>> graph;
             Ipv6AddressHelper ip;
             ip.SetBase(Ipv6Address("2001:db8::"),Ipv6Prefix(64));
             for (auto [a,b]:edges) {
-                auto iface=ip.Assign(link.Install(nodes.at(a).node,nodes.at(b).node));
+                auto iface=ip.Assign(connect(a,b));
                 graph[a][b]=iface.GetAddress(1,1);
                 graph[b][a]=iface.GetAddress(0,1);
                 ip.NewNetwork();
@@ -99,7 +116,7 @@ struct Experiment {
         Ipv4AddressHelper ip;
         ip.SetBase("10.0.0.0","255.255.255.252");
         for (auto [a,b] : edges) {
-            auto iface = ip.Assign(link.Install(nodes.at(a).node,nodes.at(b).node));
+            auto iface = ip.Assign(connect(a,b));
             nodes.at(a).address = iface.GetAddress(0);
             nodes.at(b).address = iface.GetAddress(1);
             ip.NewNetwork();
@@ -126,6 +143,7 @@ struct Experiment {
 
     void transmit(Id from,Id to,string frame) {
         auto& src=nodes.at(from);
+        metrics.outbound(from,Id(frame[3]),frame[0],frame.size());
         if (src.tcp) return src.tcp->send(frame);
         auto packet = Create<Packet>(bytes(frame),frame.size());
         if (src.socket->SendTo(packet,0,InetSocketAddress(nodes.at(to).address,5555)) < 0)
@@ -142,6 +160,7 @@ struct Experiment {
     void handle(Id id,const string& raw) {
             if (raw.size()<260 || Id(raw[2])!=id) throw std::runtime_error("invalid frame");
             Id from = raw[1], who = raw[3];
+            metrics.inbound(id,from,who,raw[0]);
             auto& s = nodes.at(id);
             string body = raw.substr(4,raw.size()-260);
             // Session peers must have been resolved through the local validator.
@@ -265,6 +284,7 @@ struct Experiment {
     void publish(Id id) {
         auto& s=nodes.at(id);
         auto [member,key]=s.queue.front();
+        metrics.proposal[member]=Metrics::now();
         auto leaves=s.history[id];
         leaves.push_back(char(member)+key);
         string block=s.heads.emplace(id,string(32,0)).first->second + char(member) + key + merkle(leaves);
@@ -309,6 +329,7 @@ struct Experiment {
         if (block.substr(0,32)!=head || !s.registry.emplace(member,key).second)
             throw std::runtime_error("broken chain or duplicate");
         head = hash(block);
+        metrics.commit(member,v==issuer);
         auto& chain = s.chains[issuer];
         const double now = Simulator::Now().GetSeconds();
         blockDataTuple entry{member,issuer,Ipv6Address::GetAny(),key,{}};
@@ -318,6 +339,7 @@ struct Experiment {
 
     std::set<Pair> absent;
     void schedule() {
+        const int scale=std::max((options.delay+1)/2,(10+options.rate-1)/options.rate);
         if (count==6) {
             for (int v=2; v<=count; ++v)
                 Simulator::Schedule(MilliSeconds(1),[this,v] {
@@ -327,21 +349,22 @@ struct Experiment {
         int t=20;
         for (auto [id,p] : parent) {
             t+=20;
-            Simulator::Schedule(MilliSeconds(id==14 ? 500 : t),[this,id,p] {
+            Simulator::Schedule(MilliSeconds(scale*(id==14 ? 500 : t)),[this,id,p] {
                 send(id,p,p>count ? 'G' : 'R',id,encode(nodes.at(id).identity));
             });
         }
         if (count==6) {
             absent.emplace(13,14);
-            Simulator::Schedule(MilliSeconds(350),[this]{ send(13,5,'Q',14); });
+            Simulator::Schedule(MilliSeconds(scale*350),[this]{ send(13,5,'Q',14); });
         }
         for (auto [a,b] : expected)
-            Simulator::Schedule(Seconds(1),[this,a,b]{ send(a,owner(a),'Q',b); });
+            Simulator::Schedule(Seconds(scale),[this,a,b]{ send(a,owner(a),'Q',b); });
     }
     bool run() {
         auto start = nodes.at(1).tcp ? Seconds(2) : Seconds(0);
         Simulator::Schedule(start,&Experiment::schedule,this);
-        Simulator::Stop(start+Seconds(2));
+        double duration=2*std::max((options.delay+1)/2,(10+options.rate-1)/options.rate);
+        Simulator::Stop(start+Seconds(duration));
         Simulator::Run();
         bool ok = missing==absent;
         ok &= forwarded==(count==2 ? 6 : 0);
@@ -370,23 +393,15 @@ struct Experiment {
                   << " readings=" << readings.size() << " duplicates=" << duplicates
                   << " missing=" << missing.size() << " rejected=" << rejected
                   << (ok ? " PASS\n" : " FAIL\n");
+        metrics.report(duration,ok);
         return ok;
     }
 };
 
 int main(int argc,char** argv) {
-    if (argc<2 || argc>5) return 2;
+    if (argc<2) return 2;
     try {
-        bool corrupt=false,tcp=false,replay=false;
-        for(int i=2;i<argc;++i) {
-            string arg=argv[i];
-            if(arg=="--tamper") corrupt=true;
-            else if(arg=="--replay") replay=true;
-            else if(arg=="--tcp6") tcp=true;
-            else return 2;
-        }
-        Experiment experiment(argv[1],corrupt,tcp);
-        experiment.replay=replay;
+        Experiment experiment(argv[1],Options(argc,argv));
         bool ok=experiment.run();
         Simulator::Destroy();
         return ok ? 0 : 1;
