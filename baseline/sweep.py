@@ -4,6 +4,7 @@ import json
 import pathlib
 import subprocess
 import sys
+from report import render
 
 def run(case):
     if not isinstance(case,dict) or set(case) != {"scenario","args"}:
@@ -19,7 +20,7 @@ def run(case):
     if proc.returncode:
         row["ok"]=False
         row["error"]=row["error"] or "scenario assertions failed"
-    return row
+    return row,proc.stdout
 
 def main():
     config=pathlib.Path(sys.argv[1])
@@ -27,8 +28,9 @@ def main():
     cases=json.loads(config.read_text())
     if not isinstance(cases,list) or not cases:
         raise ValueError("expected a nonempty array")
-    rows=[run(case) for case in cases]
+    rows,traces=zip(*(run(case) for case in cases))
     out.mkdir(parents=True,exist_ok=True)
+    (out/"report.html").write_text(render(rows,traces),encoding="utf-8")
     (out/"runs.json").write_text(json.dumps(rows,indent=2)+"\n")
     with (out/"runs.csv").open("w",newline="") as f:
         writer=csv.DictWriter(f,fieldnames=list(dict.fromkeys(k for row in rows for k in row)))

@@ -100,6 +100,7 @@ struct Experiment {
         }
         for (auto [id,p] : parent) edges.emplace_back(id,p);
         for (auto [a,b] : edges) {
+            std::cout<<"edge "<<a<<" "<<b<<"\n";
             nodes.try_emplace(a);
             nodes.try_emplace(b);
         }
