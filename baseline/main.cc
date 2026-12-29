@@ -33,6 +33,8 @@ struct Station {
     std::map<Id,std::vector<string>> history;
     std::queue<std::pair<Id,string>> queue;
     std::set<Id> certified;
+    std::vector<string> changes;
+    std::map<Id,Key> renewal;
     std::vector<string> journal;
     std::map<std::pair<Id,string>,string> orphans;
 };
@@ -55,6 +57,8 @@ struct Experiment {
     int rejected = 0;
     int forwarded = 0;
     bool tamper;
+    Key replacement;
+    int denied=0;
     bool offline=false;
     int lost=0,recovered=0;
 
@@ -83,6 +87,9 @@ struct Experiment {
             expected = {{100,107},{102,101}};
         } else throw std::invalid_argument("unknown scenario");
 
+        if (opts.lifecycle && (count!=6 || opts.outage || opts.extra))
+            throw std::invalid_argument("lifecycle fixture requires original private topology");
+        if (opts.lifecycle) replacement=generate();
         if (opts.outage && (count==4 || opts.extra))
             throw std::invalid_argument("outage fixture requires original private or layered topology");
         int last=parent.rbegin()->first;
@@ -205,12 +212,36 @@ struct Experiment {
         auto& s = nodes.at(id);
         char op = raw[0];
         auto k = (op=='S' || op=='A' || op=='D') ? decode(s.registry.at(from)) : trusted.at(from);
+        if (op=='R' && s.renewal.count(from)) k=s.renewal.at(from);
         if (!verify(k,raw.substr(0,raw.size()-256),raw.substr(raw.size()-256))) {
             if (op!='S') throw std::runtime_error("bad control signature");
             ++rejected;
             return;
         }
         switch (op) {
+        case 'X': { // Ordered, signed CCA changes during a quiescent interval.
+            if (!options.lifecycle || id>count || from!=1 || body.size()<2 ||
+                Id(body[0])!=s.changes.size()+1) throw std::runtime_error("invalid authority epoch");
+            switch (body[1]) {
+            case '-':
+                if (who==1 || !s.certified.erase(who)) throw std::runtime_error("invalid removal");
+                break;
+            case '+':
+                if (who>count || body.substr(2)!=encode(trusted.at(who)) ||
+                    !s.certified.insert(who).second) throw std::runtime_error("invalid admission");
+                break;
+            case 'R':
+                if (!s.registry.erase(who)) throw std::runtime_error("invalid revocation");
+                break;
+            case 'U':
+                if (s.registry.count(who)) throw std::runtime_error("key still active");
+                s.renewal[who]=decode(body.substr(2));
+                break;
+            default: throw std::runtime_error("bad authority event");
+            }
+            s.changes.push_back(raw);
+            break;
+        }
         case 'H': // Rejoin: request the missing signed proposals and votes.
             if (!options.outage || count!=6 || from!=1 || id>count)
                 throw std::runtime_error("unexpected sync request");
@@ -257,7 +288,7 @@ struct Experiment {
         }
         case 'R': { // Enrollment creates one hash-linked record at the owning validator.
             if (id!=parent.at(from) || id>count || who!=from || body!=encode(k) || s.registry.count(from))
-                throw std::runtime_error("bad registration");
+                { ++denied; break; }
             enroll(id,from,body);
             break;
         }
@@ -268,6 +299,7 @@ struct Experiment {
             break;
         case 'Y':
             if (id>count || from>count) throw std::runtime_error("invalid vote");
+            if (count==6 && from!=1 && !s.certified.count(from)) { ++denied; break; }
             vote(id,from,body);
             break;
         case 'Q':
@@ -357,7 +389,8 @@ struct Experiment {
             return;
         }
         auto leaves=s.history[issuer];
-        leaves.push_back(char(member)+encode(trusted.at(member)));
+        auto identity=s.renewal.count(member) ? s.renewal.at(member) : trusted.at(member);
+        leaves.push_back(char(member)+encode(identity));
         if (block!=s.heads.emplace(issuer,string(32,0)).first->second + leaves.back() + merkle(leaves)
             || (count==6 && !s.certified.count(issuer)))
             throw std::runtime_error("invalid parent, identity or root");
@@ -428,6 +461,29 @@ struct Experiment {
                 }
             });
         }
+        if (options.lifecycle) {
+            auto change=[this,scale](int ms,Id epoch,Id member,char action,string key={}) {
+                Simulator::Schedule(MilliSeconds(scale*ms),[this,epoch,member,action,key]{
+                    for(int v=1;v<=count;++v)
+                        send(1,v,'X',member,string{char(epoch),action}+key);
+                });
+            };
+            change(560,1,6,'-');
+            Simulator::Schedule(MilliSeconds(590*scale),[this]{
+                send(6,2,'Y',12,hash("inactive"));
+                send(7,2,'R',7,encode(nodes.at(7).identity));
+                send(8,2,'R',9,encode(nodes.at(8).identity));
+            });
+            change(620,2,6,'+',encode(trusted.at(6)));
+            change(670,3,12,'R');
+            absent.emplace(11,12);
+            Simulator::Schedule(MilliSeconds(710*scale),[this]{send(11,6,'Q',12);});
+            change(760,4,12,'U',encode(replacement));
+            Simulator::Schedule(MilliSeconds(810*scale),[this]{
+                nodes.at(12).identity=replacement;
+                send(12,6,'R',12,encode(replacement));
+            });
+        }
         int t=20;
         for (auto [id,p] : parent) {
             t+=20;
@@ -478,8 +534,9 @@ struct Experiment {
                 ok &= chain.GetTotalBlocks()==chain.GetBlockchainHeight()+1;
                 ok &= chain.GetCurrentTopBlock()->GetMinerId()==issuer;
             }
-            ok &= records==parent.size();
-            for (auto [id,p] : parent) ok &= s.registry.at(id)==encode(trusted.at(id));
+            ok &= records==parent.size()+int(options.lifecycle);
+            if (options.lifecycle) ok &= s.changes.size()==4 && denied==3;
+            for (auto [id,p] : parent) ok &= s.registry.at(id)==encode(nodes.at(id).identity);
         }
         for (auto& [id,s] : nodes) {
             ok &= s.pending.empty();
