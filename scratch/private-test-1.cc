@@ -142,7 +142,7 @@
     validatorLinkMap[currentValidator5] = linkValidators5;
 
     for(int i=1;i<=N_IOTDEVICE;i++){
-      uint32_t validatorId = rand()%N_VALIDATORS;
+      uint32_t validatorId = validators.at(rand() % validators.size());
       uint32_t deviceId = N_VALIDATORS+i;
       iotValidatorMap[deviceId] = validatorId;
      totalNoNodes++;

@@ -1,0 +1,281 @@
+#include "auth.h"
+#include <ns3/core-module.h>
+#include <ns3/internet-module.h>
+#include <ns3/point-to-point-module.h>
+#include <set>
+using namespace ns3;
+using std::string;
+using Id = uint8_t;
+using Pair = std::pair<int,int>;
+using namespace auth;
+
+struct Station {
+    Ptr<Node> node = CreateObject<Node>();
+    Ptr<Socket> socket;
+    Ipv4Address address;
+    Key identity = generate();
+    std::map<Id,string> registry, heads, pending, sessions;
+    std::vector<string> blocks;
+    std::set<Id> certified;
+};
+
+struct Experiment {
+    int count;
+    std::map<Id,Station> nodes;
+    std::map<Id,Id> parent;
+    std::map<Id,Key> trusted;
+    std::vector<Pair> edges;
+    std::set<Pair> expected, delivered, confirmed, missing;
+    int rejected = 0;
+    int forwarded = 0;
+    bool tamper;
+
+    Id owner(Id n) const {
+        while (n > count) n = parent.at(n);
+        return n;
+    }
+    Experiment(string mode, bool corrupt): tamper(corrupt) {
+        if (mode == "private-test-1") {
+            count = 6;
+            for (int i=1; i<=count; ++i)
+                for (int j=i+1; j<=count; ++j) edges.emplace_back(i,j);
+            parent = {{7,2},{8,3},{9,4},{10,3},{11,6},{12,2},{13,5},{14,5},{15,4}};
+            expected = {{10,7},{11,15}};
+        } else if (mode == "network-evolve") {
+            count = 2;
+            edges = {{1,2}};
+            parent = {{3,1},{7,1},{9,2},{4,3},{5,3},{6,3},{8,7},{10,9},{11,9}};
+            expected = {{4,6},{10,8}};
+        } else if (mode == "puf-test-1") {
+            count = 4;
+            edges = {{1,2},{1,3},{2,4},{3,4}};
+            parent = {{100,3},{101,2},{102,1},{103,1},{104,4},{105,3},{106,4},{107,2}};
+            expected = {{100,107},{102,101}};
+        } else throw std::invalid_argument("unknown scenario");
+
+        for (auto [id,p] : parent) edges.emplace_back(id,p);
+        for (auto [a,b] : edges) {
+            nodes.try_emplace(a);
+            nodes.try_emplace(b);
+        }
+        InternetStackHelper stack;
+        for (auto& [id,s] : nodes) {
+            stack.Install(s.node);
+            // Provision enrollment identities out of band. Session traffic uses lookup results.
+            trusted[id] = decode(encode(s.identity));
+        }
+        PointToPointHelper link;
+        link.SetDeviceAttribute("DataRate",StringValue("10Mbps"));
+        link.SetChannelAttribute("Delay",StringValue("2ms"));
+        Ipv4AddressHelper ip;
+        ip.SetBase("10.0.0.0","255.255.255.252");
+        for (auto [a,b] : edges) {
+            auto iface = ip.Assign(link.Install(nodes.at(a).node,nodes.at(b).node));
+            nodes.at(a).address = iface.GetAddress(0);
+            nodes.at(b).address = iface.GetAddress(1);
+            ip.NewNetwork();
+        }
+        Ipv4GlobalRoutingHelper::PopulateRoutingTables();
+        for (auto& [id,s] : nodes) {
+            s.socket = Socket::CreateSocket(s.node,UdpSocketFactory::GetTypeId());
+            if (s.socket->Bind(InetSocketAddress(Ipv4Address::GetAny(),5555)) < 0)
+                throw std::runtime_error("bind failed");
+            s.socket->SetRecvCallback(MakeCallback(&Experiment::receive,this).Bind(id));
+        }
+    }
+
+    // Signed binary frame: operation, origin, destination, subject, payload, RSA signature.
+    void send(Id from, Id to, char op, Id subject, string body = {}) {
+        auto& src = nodes.at(from);
+        string frame{op,char(from),char(to),char(subject)};
+        frame += body;
+        frame += sign(src.identity,frame);
+        if (tamper && op == 'S') frame.back() ^= 1;
+        auto packet = Create<Packet>(bytes(frame),frame.size());
+        if (src.socket->SendTo(packet,0,InetSocketAddress(nodes.at(to).address,5555)) < 0)
+            throw std::runtime_error("send failed");
+    }
+
+    void receive(Id id, Ptr<Socket> socket) {
+        while (auto packet = socket->Recv()) {
+            string raw(packet->GetSize(),0);
+            packet->CopyData(bytes(raw),raw.size());
+            if (raw.size()<260 || Id(raw[2])!=id) throw std::runtime_error("invalid frame");
+            Id from = raw[1], who = raw[3];
+            auto& s = nodes.at(id);
+            string body = raw.substr(4,raw.size()-260);
+            // Session peers must have been resolved through the local validator.
+            if (raw[0]=='S' && !s.registry.count(from)) {
+                s.pending[from] = raw;
+                send(id,owner(id),'Q',from);
+                continue;
+            }
+            process(id,from,who,body,raw);
+        }
+    }
+
+    void process(Id id, Id from, Id who, const string& body, const string& raw) {
+        auto& s = nodes.at(id);
+        char op = raw[0];
+        auto k = (op=='S' || op=='A') ? decode(s.registry.at(from)) : trusted.at(from);
+        if (!verify(k,raw.substr(0,raw.size()-256),raw.substr(raw.size()-256))) {
+            if (op!='S') throw std::runtime_error("bad control signature");
+            ++rejected;
+            return;
+        }
+        switch (op) {
+        case 'C': // The CCA authorizes validator identities before enrollment.
+            if (count!=6 || id!=1 || from>count || who!=from || body!=encode(k))
+                throw std::runtime_error("bad certification request");
+            for (int v=1; v<=count; ++v) send(1,v,'V',who,body);
+            break;
+        case 'V':
+            if (count!=6 || from!=1 || id>count || who>count || body!=encode(trusted.at(who)))
+                throw std::runtime_error("bad certificate");
+            s.certified.insert(who);
+            break;
+        case 'G': // Gateways check the child's signed enrollment before forwarding it.
+            if (count!=2 || parent.at(from)!=id || id<=count || who!=from || body!=encode(k))
+                throw std::runtime_error("bad gateway enrollment");
+            ++forwarded;
+            send(id,owner(id),'F',who,raw);
+            break;
+        case 'F': {
+            if (count!=2 || parent.at(who)!=from || owner(from)!=id || !s.registry.count(from))
+                throw std::runtime_error("unknown gateway");
+            string request{'G',char(who),char(from),char(who)};
+            request += encode(trusted.at(who));
+            if (body.size()!=request.size()+256 || body.compare(0,request.size(),request)!=0 ||
+                !verify(trusted.at(who),request,body.substr(request.size())))
+                throw std::runtime_error("invalid child enrollment");
+            enroll(id,who,request.substr(4));
+            break;
+        }
+        case 'R': { // Enrollment creates one hash-linked record at the owning validator.
+            if (id!=parent.at(from) || id>count || who!=from || body!=encode(k) || s.registry.count(from))
+                throw std::runtime_error("bad registration");
+            enroll(id,from,body);
+            break;
+        }
+        case 'B':
+            if (id>count || from>count || owner(who)!=from || Id(body.at(32))!=who)
+                throw std::runtime_error("invalid issuer");
+            append(id,from,body);
+            break;
+        case 'Q':
+            if (owner(from)!=id || !s.registry.count(from)) throw std::runtime_error("unknown client");
+            if (s.registry.count(who)) send(id,from,'K',who,s.registry.at(who));
+            else send(id,from,'N',who);
+            break;
+        case 'N':
+            if (from!=owner(id)) throw std::runtime_error("invalid responder");
+            missing.emplace(id,who);
+            break;
+        case 'K': {
+            if (from!=owner(id)) throw std::runtime_error("invalid responder");
+            s.registry[who] = body;
+            if (s.pending.count(who)) {
+                auto frame = s.pending.at(who);
+                s.pending.erase(who);
+                process(id,who,frame[3],frame.substr(4,frame.size()-260),frame);
+            } else {
+                string secret(32,0);
+                require(RAND_bytes(bytes(secret),secret.size())==1);
+                s.sessions[who] = secret;
+                send(id,who,'S',who,wrap(decode(body),secret));
+            }
+            break;
+        }
+        case 'S': {
+            if (who!=id || s.sessions.count(from)) throw std::runtime_error("unexpected session");
+            auto secret = wrap(s.identity,body,true);
+            s.sessions[from] = secret;
+            delivered.emplace(from,id);
+            send(id,from,'A',from,hash("ack"+secret));
+            break;
+        }
+        case 'A':
+            if (who!=id || body!=hash("ack"+s.sessions.at(from))) throw std::runtime_error("bad ack");
+            confirmed.emplace(id,from);
+            std::cout << Simulator::Now().GetSeconds() << "s confirmed " << +id << " -> " << +from << "\n";
+            break;
+        default: throw std::runtime_error("unknown operation");
+        }
+    }
+
+    void enroll(Id id, Id member, const string& key) {
+        auto& s = nodes.at(id);
+        string block = s.heads.emplace(id,string(32,0)).first->second + char(member) + key;
+        append(id,id,block);
+        for (int v=1; v<=count; ++v) if (v!=id) send(id,v,'B',member,block);
+    }
+
+    void append(Id v, Id issuer, const string& block) {
+        auto& s = nodes.at(v);
+        if (count==6 && !s.certified.count(issuer))
+            throw std::runtime_error("issuer lacks CCA certificate");
+        auto& head = s.heads.emplace(issuer,string(32,0)).first->second;
+        Id member = block.at(32);
+        if (block.substr(0,32)!=head || !s.registry.emplace(member,block.substr(33)).second)
+            throw std::runtime_error("broken chain or duplicate");
+        head = hash(block);
+        s.blocks.push_back(block);
+    }
+
+    bool run() {
+        if (count==6) {
+            for (int v=2; v<=count; ++v)
+                Simulator::Schedule(MilliSeconds(1),[this,v] {
+                    send(v,1,'C',v,encode(nodes.at(v).identity));
+                });
+        }
+        int t=20;
+        for (auto [id,p] : parent) {
+            t+=20;
+            Simulator::Schedule(MilliSeconds(id==14 ? 500 : t),[this,id,p] {
+                send(id,p,p>count ? 'G' : 'R',id,encode(nodes.at(id).identity));
+            });
+        }
+        std::set<Pair> absent;
+        if (count==6) {
+            absent.emplace(13,14);
+            Simulator::Schedule(MilliSeconds(350),[this]{ send(13,5,'Q',14); });
+        }
+        for (auto [a,b] : expected)
+            Simulator::Schedule(Seconds(1),[this,a,b]{ send(a,owner(a),'Q',b); });
+        Simulator::Stop(Seconds(2));
+        Simulator::Run();
+        bool ok = missing==absent;
+        ok &= forwarded==(count==2 ? 6 : 0);
+        for (int v=1; v<=count; ++v) {
+            auto& s=nodes.at(v);
+            if (count==6) ok &= s.certified.size()==5;
+            ok &= s.blocks.size()==parent.size() && s.heads==nodes.at(1).heads;
+            for (auto [id,p] : parent) ok &= s.registry.at(id)==encode(trusted.at(id));
+        }
+        for (auto& [id,s] : nodes) {
+            ok &= s.pending.empty();
+            s.socket->Close();
+        }
+        if (tamper) ok &= rejected==int(expected.size()) && delivered.empty() && confirmed.empty();
+        else ok &= rejected==0 && delivered==expected && confirmed==expected;
+        std::cout << "nodes=" << nodes.size() << " links=" << edges.size()
+                  << " records/validator=" << nodes.at(1).blocks.size()
+                  << " missing=" << missing.size() << " rejected=" << rejected
+                  << (ok ? " PASS\n" : " FAIL\n");
+        return ok;
+    }
+};
+
+int main(int argc,char** argv) {
+    if (argc<2 || argc>3 || (argc==3 && string(argv[2])!="--tamper")) return 2;
+    try {
+        Experiment experiment(argv[1],argc==3);
+        bool ok=experiment.run();
+        Simulator::Destroy();
+        return ok ? 0 : 1;
+    } catch (const std::exception& e) {
+        std::cerr << e.what() << "\n";
+        return 1;
+    }
+}
