@@ -45,7 +45,7 @@ and OpenSSL 3. It does not compile or validate the original ns-3.25 fork.
   without mining, distributed consensus, fork resolution or revocation.
 * The PUF model assumes a provisioned signing identity. Physical protection
   and ID exhaustion are outside this test. Thesis page 58 lists Validator 7
-  for Node 107 despite having four validators. This run assigns it to 2.
+  for Node 107 despite having four validators. The subsequent public-key trace assigns it to Validator 4, used here.
 * Device assignments absent from the trace are fixed for repeatability.
   RSA keys and secrets are regenerated on every run. No sensor workload or
   attack suite is implied by these checks.

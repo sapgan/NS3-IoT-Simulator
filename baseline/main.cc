@@ -51,7 +51,7 @@ struct Experiment {
             count = 6;
             for (int i=1; i<=count; ++i)
                 for (int j=i+1; j<=count; ++j) edges.emplace_back(i,j);
-            parent = {{7,2},{8,3},{9,4},{10,3},{11,6},{12,2},{13,5},{14,5},{15,4}};
+            parent = {{7,2},{8,2},{9,2},{10,3},{11,6},{12,6},{13,5},{14,5},{15,4}};
             expected = {{10,7},{11,15}};
         } else if (mode == "network-evolve") {
             count = 2;
@@ -61,7 +61,7 @@ struct Experiment {
         } else if (mode == "puf-test-1") {
             count = 4;
             edges = {{1,2},{1,3},{2,4},{3,4}};
-            parent = {{100,3},{101,2},{102,1},{103,1},{104,4},{105,3},{106,4},{107,2}};
+            parent = {{100,3},{101,2},{102,1},{103,1},{104,4},{105,3},{106,4},{107,4}};
             expected = {{100,107},{102,101}};
         } else throw std::invalid_argument("unknown scenario");
 
@@ -176,6 +176,7 @@ struct Experiment {
         case 'G': // Gateways check the child's signed enrollment before forwarding it.
             if (count!=2 || parent.at(from)!=id || id<=count || who!=from || body!=encode(k))
                 throw std::runtime_error("bad gateway enrollment");
+            std::cout<<"gateway "<<+who<<" "<<+id<<"\n";
             ++forwarded;
             send(id,owner(id),'F',who,raw);
             break;
@@ -212,6 +213,7 @@ struct Experiment {
             break;
         case 'N':
             if (from!=owner(id)) throw std::runtime_error("invalid responder");
+            std::cout<<"miss "<<+id<<" "<<+who<<"\n";
             missing.emplace(id,who);
             break;
         case 'K': {
@@ -233,6 +235,7 @@ struct Experiment {
             if (who!=id || s.sessions.count(from)) throw std::runtime_error("unexpected session");
             auto secret = wrap(s.identity,body,true);
             s.sessions[from] = secret;
+            std::cout<<"secret "<<+from<<" "<<+id<<"\n";
             delivered.emplace(from,id);
             send(id,from,'A',from,hash("ack"+secret));
             break;
@@ -255,6 +258,7 @@ struct Experiment {
     void enroll(Id id, Id member, const string& key) {
         auto& s = nodes.at(id);
         s.queue.emplace(member,key);
+        std::cout<<"enroll "<<+member<<" "<<+id<<"\n";
         if (s.queue.size()==1) publish(id);
     }
 
