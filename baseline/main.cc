@@ -1,3 +1,4 @@
+#include "sensor.h"
 #include "options.h"
 #include "metrics.h"
 #include <ns3/error-model.h>
@@ -21,6 +22,8 @@ struct Station {
     Ptr<Node> node = CreateObject<Node>();
     Ptr<Socket> socket;
     Ptr<PeerTransport> tcp;
+    Ptr<Sensor> sensor;
+    std::map<Id,std::set<int>> accepted;
     Ipv4Address address;
     Key identity = generate();
     std::map<Id,string> registry, heads, pending, sessions;
@@ -42,7 +45,8 @@ struct Experiment {
     std::set<Pair> expected, delivered, confirmed, missing;
     std::set<Pair> readings;
     bool replay=false;
-    int duplicates=0;
+    int duplicates=0,receivedSamples=0;
+    std::map<std::pair<int,int>,string> samples;
     int rejected = 0;
     int forwarded = 0;
     bool tamper;
@@ -72,6 +76,12 @@ struct Experiment {
             expected = {{100,107},{102,101}};
         } else throw std::invalid_argument("unknown scenario");
 
+        int last=parent.rbegin()->first;
+        for (int i=1;i<=opts.extra;++i) {
+            Id id=last+i;
+            parent[id]=count==2 ? Id(i%2 ? 3 : 9) : Id(2+i%(count-1));
+            if (i%2==0) expected.emplace(id-1,id);
+        }
         for (auto [id,p] : parent) edges.emplace_back(id,p);
         for (auto [a,b] : edges) {
             nodes.try_emplace(a);
@@ -80,6 +90,10 @@ struct Experiment {
         InternetStackHelper stack;
         for (auto& [id,s] : nodes) {
             stack.Install(s.node);
+            if (id>count) {
+                s.sensor=CreateObject<Sensor>();
+                s.node->AddApplication(s.sensor);
+            }
             // Provision enrollment identities out of band. Session traffic uses lookup results.
             trusted[id] = decode(encode(s.identity));
         }
@@ -262,14 +276,26 @@ struct Experiment {
         case 'A':
             if (who!=id || body!=hash("ack"+s.sessions.at(from))) throw std::runtime_error("bad ack");
             confirmed.emplace(id,from);
-            send(id,from,'D',from,payload(s.sessions.at(from),"reading-"+std::to_string(id)));
+            for (int seq=0;seq<options.samples;++seq) {
+                Simulator::Schedule(MilliSeconds(10*seq),[this,id,from,seq] {
+                    auto& src=nodes.at(id);
+                    string data=src.sensor->sample(id,seq);
+                    samples[{id,seq}]=data;
+                    send(id,from,'D',from,payload(src.sessions.at(from),data));
+                });
+            }
             std::cout << Simulator::Now().GetSeconds() << "s confirmed " << +id << " -> " << +from << "\n";
             break;
-        case 'D':
-            if (who!=id || payload(s.sessions.at(from),body,true)!="reading-"+std::to_string(from))
-                throw std::runtime_error("invalid payload");
-            if (!readings.emplace(from,id).second) ++duplicates;
+        case 'D': {
+            string data=payload(s.sessions.at(from),body,true);
+            auto comma=data.find(',');
+            int seq=std::stoi(data.substr(comma+1));
+            if (who!=id || samples.at({from,seq})!=data) throw std::runtime_error("invalid sample");
+            if (!s.accepted[from].insert(seq).second) { ++duplicates; break; }
+            ++receivedSamples;
+            readings.emplace(from,id);
             break;
+        }
         default: throw std::runtime_error("unknown operation");
         }
     }
@@ -349,6 +375,7 @@ struct Experiment {
         int t=20;
         for (auto [id,p] : parent) {
             t+=20;
+            if (id>=16 && count==6 && t==500) t+=20;
             Simulator::Schedule(MilliSeconds(scale*(id==14 ? 500 : t)),[this,id,p] {
                 send(id,p,p>count ? 'G' : 'R',id,encode(nodes.at(id).identity));
             });
@@ -358,16 +385,16 @@ struct Experiment {
             Simulator::Schedule(MilliSeconds(scale*350),[this]{ send(13,5,'Q',14); });
         }
         for (auto [a,b] : expected)
-            Simulator::Schedule(Seconds(scale),[this,a,b]{ send(a,owner(a),'Q',b); });
+            Simulator::Schedule(MilliSeconds(scale*(1000+options.extra*20)),[this,a,b]{ send(a,owner(a),'Q',b); });
     }
     bool run() {
         auto start = nodes.at(1).tcp ? Seconds(2) : Seconds(0);
         Simulator::Schedule(start,&Experiment::schedule,this);
-        double duration=2*std::max((options.delay+1)/2,(10+options.rate-1)/options.rate);
+        double duration=(2+options.extra*.02+options.samples*.01-.01)*std::max((options.delay+1)/2,(10+options.rate-1)/options.rate);
         Simulator::Stop(start+Seconds(duration));
         Simulator::Run();
         bool ok = missing==absent;
-        ok &= forwarded==(count==2 ? 6 : 0);
+        ok &= forwarded==(count==2 ? 6+options.extra : 0);
         for (int v=1; v<=count; ++v) {
             auto& s=nodes.at(v);
             if (count==6) ok &= s.certified.size()==5;
@@ -387,10 +414,11 @@ struct Experiment {
         }
         if (tamper) ok &= rejected==int(expected.size()) && delivered.empty() && confirmed.empty() && readings.empty();
         else ok &= rejected==0 && delivered==expected && confirmed==expected && readings==expected
-                   && duplicates==(replay ? int(expected.size()) : 0);
+                   && receivedSamples==int(expected.size())*options.samples
+                   && duplicates==(replay ? receivedSamples : 0);
         std::cout << "nodes=" << nodes.size() << " links=" << edges.size()
                   << " records/validator=" << nodes.at(1).registry.size()
-                  << " readings=" << readings.size() << " duplicates=" << duplicates
+                  << " readings=" << receivedSamples << " duplicates=" << duplicates
                   << " missing=" << missing.size() << " rejected=" << rejected
                   << (ok ? " PASS\n" : " FAIL\n");
         metrics.report(duration,ok);

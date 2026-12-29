@@ -4,7 +4,7 @@
 #include <string>
 struct Options {
     bool tcp=false,tamper=false,replay=false;
-    int delay=2,rate=10,seed=1,loss=0,extra=0;
+    int delay=2,rate=10,seed=1,loss=0,extra=0,samples=1;
     static int number(std::string s,int low,int high) {
         int n;
         auto [end,ec]=std::from_chars(s.data(),s.data()+s.size(),n);
@@ -22,6 +22,8 @@ struct Options {
             else if (arg=="--replay") replay=true;
             else if (key=="--delay-ms") delay=number(value,1,100);
             else if (key=="--rate-mbps") rate=number(value,1,1000);
+            else if (key=="--extra") extra=number(value,0,48);
+            else if (key=="--samples") samples=number(value,1,100);
             else if (key=="--seed") seed=number(value,1,2147483647);
             else if (key=="--loss-ppm") loss=number(value,0,1000000);
             else throw std::invalid_argument("unknown argument: "+arg);

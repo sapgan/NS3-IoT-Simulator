@@ -24,3 +24,5 @@ foreach(name private-test-1 network-evolve puf-test-1)
   add_test(NAME ${name}-tcp6 COMMAND iot ${name} --tcp6)
   add_test(NAME ${name}-tcp6-tamper COMMAND iot ${name} --tcp6 --tamper)
 endforeach()
+
+add_test(NAME batch COMMAND iot network-evolve --tcp6 --extra=4 --samples=5 --replay)
