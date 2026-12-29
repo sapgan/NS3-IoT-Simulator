@@ -1,3 +1,4 @@
+#include "stations.h"
 #include <random>
 #include "radio.h"
 #include "sensor.h"
@@ -16,12 +17,11 @@
 #include <set>
 using namespace ns3;
 using std::string;
-using Id = uint8_t;
-using Pair = std::pair<int,int>;
+
 using namespace auth;
 
 struct Station {
-    Ptr<Node> node = CreateObject<Node>();
+    Ptr<Node> node;
     Ptr<Socket> socket;
     Ptr<PeerTransport> tcp;
     Ptr<Sensor> sensor;
@@ -29,10 +29,7 @@ struct Station {
     Ipv4Address address;
     Key identity = generate();
     std::map<Id,string> registry, heads, pending, sessions;
-    std::map<Id,Blockchain> chains;
-    Ballot ballot;
-    std::map<Id,std::vector<string>> history;
-    std::queue<std::pair<Id,string>> queue;
+    ValidatorStation& validator() { return *node->GetObject<ValidatorStation>(); }
     std::set<Id> certified;
     std::vector<string> changes;
     std::map<Id,Key> renewal;
@@ -40,18 +37,15 @@ struct Station {
     std::map<std::pair<Id,string>,string> orphans;
 };
 
-struct Experiment {
+struct Experiment : Topology {
     std::unique_ptr<Radio> radio;
     std::map<Id,Id> targets;
     Metrics metrics;
     Options options;
     std::mt19937 mining;
-    int count;
     std::map<Id,Station> nodes;
-    std::map<Id,Id> parent;
     std::map<Id,Key> trusted;
-    std::vector<Pair> edges;
-    std::set<Pair> expected, delivered, confirmed, missing;
+    std::set<Pair> delivered, confirmed, missing;
     std::set<Pair> readings;
     bool replay=false;
     int duplicates=0,receivedSamples=0;
@@ -64,44 +58,11 @@ struct Experiment {
     bool offline=false;
     int lost=0,recovered=0;
 
-    Id owner(Id n) const {
-        while (n > count) n = parent.at(n);
-        return n;
-    }
-    Experiment(string mode, Options opts): options(opts), replay(opts.replay), tamper(opts.tamper) {
+    Experiment(string mode, Options opts): Topology(mode,opts), options(opts), replay(opts.replay), tamper(opts.tamper) {
         RngSeedManager::SetSeed(opts.seed);
         mining.seed(opts.seed);
         bool tcp=opts.tcp;
-        if (mode == "private-test-1") {
-            count = 6;
-            for (int i=1; i<=count; ++i)
-                for (int j=i+1; j<=count; ++j) edges.emplace_back(i,j);
-            parent = {{7,2},{8,2},{9,2},{10,3},{11,6},{12,6},{13,5},{14,5},{15,4}};
-            expected = {{10,7},{11,15}};
-        } else if (mode == "network-evolve") {
-            count = 2;
-            edges = {{1,2}};
-            parent = {{3,1},{7,1},{9,2},{4,3},{5,3},{6,3},{8,7},{10,9},{11,9}};
-            expected = {{4,6},{10,8}};
-        } else if (mode == "puf-test-1") {
-            count = 4;
-            edges = {{1,2},{1,3},{2,4},{3,4}};
-            parent = {{100,3},{101,2},{102,1},{103,1},{104,4},{105,3},{106,4},{107,4}};
-            expected = {{100,107},{102,101}};
-        } else throw std::invalid_argument("unknown scenario");
-
-        if (opts.lifecycle && (count!=6 || opts.outage || opts.extra))
-            throw std::invalid_argument("lifecycle fixture requires original private topology");
         if (opts.lifecycle) replacement=generate();
-        if (opts.outage && (count==4 || opts.extra))
-            throw std::invalid_argument("outage fixture requires original private or layered topology");
-        int last=parent.rbegin()->first;
-        for (int i=1;i<=opts.extra;++i) {
-            Id id=last+i;
-            parent[id]=count==2 ? Id(i%2 ? 3 : 9) : Id(2+i%(count-1));
-            if (i%2==0) expected.emplace(id-1,id);
-        }
-        for (auto [id,p] : parent) edges.emplace_back(id,p);
         for (auto [a,b] : edges) {
             std::cout<<"edge "<<a<<" "<<b<<"\n";
             nodes.try_emplace(a);
@@ -109,11 +70,14 @@ struct Experiment {
         }
         InternetStackHelper stack;
         for (auto& [id,s] : nodes) {
-            stack.Install(s.node);
-            if (id>count) {
-                s.sensor=CreateObject<Sensor>();
-                s.node->AddApplication(s.sensor);
+            if (id<=count) s.node=CreateObject<ValidatorStation>();
+            else if (gateways.count(id)) s.node=CreateObject<GatewayStation>();
+            else {
+                auto device=CreateObject<EndpointStation>();
+                s.sensor=device->installSensor();
+                s.node=device;
             }
+            stack.Install(s.node);
             // Provision enrollment identities out of band. Session traffic uses lookup results.
             trusted[id] = decode(encode(s.identity));
         }
@@ -285,6 +249,7 @@ struct Experiment {
             if (count!=2 || parent.at(from)!=id || id<=count || who!=from || body!=encode(k))
                 throw std::runtime_error("bad gateway enrollment");
             std::cout<<"gateway "<<+who<<" "<<+id<<"\n";
+            s.node->GetObject<GatewayStation>()->accept(who);
             ++forwarded;
             send(id,owner(id),'F',who,raw);
             break;
@@ -376,9 +341,9 @@ struct Experiment {
 
     void enroll(Id id, Id member, const string& key) {
         auto& s = nodes.at(id);
-        s.queue.emplace(member,key);
+        s.validator().queue.emplace(member,key);
         std::cout<<"enroll "<<+member<<" "<<+id<<"\n";
-        if (s.queue.size()==1) mine(id);
+        if (s.validator().queue.size()==1) mine(id);
     }
 
     // Fixed or geometric proposal delay, in 1 ms bins as in the legacy validator.
@@ -392,9 +357,9 @@ struct Experiment {
 
     void publish(Id id) {
         auto& s=nodes.at(id);
-        auto [member,key]=s.queue.front();
+        auto [member,key]=s.validator().queue.front();
         metrics.proposal[member]=Metrics::now();
-        auto leaves=s.history[id];
+        auto leaves=s.validator().history[id];
         leaves.push_back(char(member)+key);
         string block=s.heads.emplace(id,string(32,0)).first->second + char(member) + key + merkle(leaves);
         for (int v=1; v<=count; ++v) if (v!=id) send(id,v,'B',member,block);
@@ -405,18 +370,18 @@ struct Experiment {
         auto& s=nodes.at(v);
         Id member=block.at(32);
         auto previous=block.substr(0,32);
-        if (s.ballot.locks.count({issuer,previous})) return;
+        if (s.validator().ballot.locks.count({issuer,previous})) return;
         if (s.heads.emplace(issuer,string(32,0)).first->second!=previous) {
             s.orphans.emplace(std::make_pair(issuer,previous),block);
             return;
         }
-        auto leaves=s.history[issuer];
+        auto leaves=s.validator().history[issuer];
         auto identity=s.renewal.count(member) ? s.renewal.at(member) : trusted.at(member);
         leaves.push_back(char(member)+encode(identity));
         if (block!=s.heads.emplace(issuer,string(32,0)).first->second + leaves.back() + merkle(leaves)
             || (count==6 && !s.certified.count(issuer)))
             throw std::runtime_error("invalid parent, identity or root");
-        if (!s.ballot.propose(issuer,block)) return;
+        if (!s.validator().ballot.propose(issuer,block)) return;
         auto digest=hash(block);
         for (int peer=1;peer<=count;++peer) if (peer!=v) send(v,peer,'Y',member,digest);
         vote(v,v,digest);
@@ -424,8 +389,8 @@ struct Experiment {
 
     void vote(Id v,Id voter,const string& digest) {
         auto& s=nodes.at(v);
-        if (!s.ballot.vote(voter,digest,count)) return;
-        const auto& block=s.ballot.proposals.at(digest);
+        if (!s.validator().ballot.vote(voter,digest,count)) return;
+        const auto& block=s.validator().ballot.proposals.at(digest);
         Id issuer=owner(Id(block.at(32)));
         append(v,issuer,block);
         auto it=s.orphans.find({issuer,digest});
@@ -435,8 +400,8 @@ struct Experiment {
             propose(v,issuer,next);
         }
         if (issuer==v) {
-            s.queue.pop();
-            if (!s.queue.empty()) mine(v);
+            s.validator().queue.pop();
+            if (!s.validator().queue.empty()) mine(v);
         }
     }
 
@@ -447,12 +412,12 @@ struct Experiment {
         auto& head = s.heads.emplace(issuer,string(32,0)).first->second;
         Id member = block.at(32);
         string key=block.substr(33,block.size()-65);
-        s.history[issuer].push_back(char(member)+key);
+        s.validator().history[issuer].push_back(char(member)+key);
         if (block.substr(0,32)!=head || !s.registry.emplace(member,key).second)
             throw std::runtime_error("broken chain or duplicate");
         head = hash(block);
         metrics.commit(member,v==issuer);
-        auto& chain = s.chains[issuer];
+        auto& chain = s.validator().chains[issuer];
         const double now = Simulator::Now().GetSeconds();
         blockDataTuple entry{member,issuer,Ipv6Address::GetAny(),key,{}};
         chain.AddBlock(Block(chain.GetBlockchainHeight()+1,issuer,
@@ -551,7 +516,7 @@ struct Experiment {
             ok &= s.orphans.empty();
             ok &= s.heads==nodes.at(1).heads;
             size_t records = 0;
-            for (auto& [issuer,chain] : s.chains) {
+            for (auto& [issuer,chain] : s.validator().chains) {
                 records += chain.GetBlockchainHeight();
                 ok &= chain.GetTotalBlocks()==chain.GetBlockchainHeight()+1;
                 ok &= chain.GetCurrentTopBlock()->GetMinerId()==issuer;
@@ -562,6 +527,10 @@ struct Experiment {
         }
         for (auto& [id,s] : nodes) {
             ok &= s.pending.empty();
+            if (gateways.count(id)) {
+                auto gateway=s.node->GetObject<GatewayStation>();
+                for (auto [child,p]:parent) if (p==id) ok &= gateway->registered(child);
+            }
             if (s.socket) s.socket->Close();
         }
         if (tamper) ok &= rejected==int(expected.size()) && delivered.empty() && confirmed.empty() && readings.empty();
