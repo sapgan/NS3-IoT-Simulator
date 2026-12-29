@@ -1,3 +1,4 @@
+#include "payload.h"
 #include "ledger.h"
 #include "transport.h"
 #include "blockchain.h"
@@ -34,6 +35,9 @@ struct Experiment {
     std::map<Id,Key> trusted;
     std::vector<Pair> edges;
     std::set<Pair> expected, delivered, confirmed, missing;
+    std::set<Pair> readings;
+    bool replay=false;
+    int duplicates=0;
     int rejected = 0;
     int forwarded = 0;
     bool tamper;
@@ -116,6 +120,12 @@ struct Experiment {
         frame += body;
         frame += sign(src.identity,frame);
         if (tamper && op == 'S') frame.back() ^= 1;
+        transmit(from,to,frame);
+        if (op=='D' && replay) transmit(from,to,frame);
+    }
+
+    void transmit(Id from,Id to,string frame) {
+        auto& src=nodes.at(from);
         if (src.tcp) return src.tcp->send(frame);
         auto packet = Create<Packet>(bytes(frame),frame.size());
         if (src.socket->SendTo(packet,0,InetSocketAddress(nodes.at(to).address,5555)) < 0)
@@ -146,7 +156,7 @@ struct Experiment {
     void process(Id id, Id from, Id who, const string& body, const string& raw) {
         auto& s = nodes.at(id);
         char op = raw[0];
-        auto k = (op=='S' || op=='A') ? decode(s.registry.at(from)) : trusted.at(from);
+        auto k = (op=='S' || op=='A' || op=='D') ? decode(s.registry.at(from)) : trusted.at(from);
         if (!verify(k,raw.substr(0,raw.size()-256),raw.substr(raw.size()-256))) {
             if (op!='S') throw std::runtime_error("bad control signature");
             ++rejected;
@@ -230,7 +240,13 @@ struct Experiment {
         case 'A':
             if (who!=id || body!=hash("ack"+s.sessions.at(from))) throw std::runtime_error("bad ack");
             confirmed.emplace(id,from);
+            send(id,from,'D',from,payload(s.sessions.at(from),"reading-"+std::to_string(id)));
             std::cout << Simulator::Now().GetSeconds() << "s confirmed " << +id << " -> " << +from << "\n";
+            break;
+        case 'D':
+            if (who!=id || payload(s.sessions.at(from),body,true)!="reading-"+std::to_string(from))
+                throw std::runtime_error("invalid payload");
+            if (!readings.emplace(from,id).second) ++duplicates;
             break;
         default: throw std::runtime_error("unknown operation");
         }
@@ -342,10 +358,12 @@ struct Experiment {
             ok &= s.pending.empty();
             if (s.socket) s.socket->Close();
         }
-        if (tamper) ok &= rejected==int(expected.size()) && delivered.empty() && confirmed.empty();
-        else ok &= rejected==0 && delivered==expected && confirmed==expected;
+        if (tamper) ok &= rejected==int(expected.size()) && delivered.empty() && confirmed.empty() && readings.empty();
+        else ok &= rejected==0 && delivered==expected && confirmed==expected && readings==expected
+                   && duplicates==(replay ? int(expected.size()) : 0);
         std::cout << "nodes=" << nodes.size() << " links=" << edges.size()
                   << " records/validator=" << nodes.at(1).registry.size()
+                  << " readings=" << readings.size() << " duplicates=" << duplicates
                   << " missing=" << missing.size() << " rejected=" << rejected
                   << (ok ? " PASS\n" : " FAIL\n");
         return ok;
@@ -353,16 +371,18 @@ struct Experiment {
 };
 
 int main(int argc,char** argv) {
-    if (argc<2 || argc>4) return 2;
+    if (argc<2 || argc>5) return 2;
     try {
-        bool corrupt=false,tcp=false;
+        bool corrupt=false,tcp=false,replay=false;
         for(int i=2;i<argc;++i) {
             string arg=argv[i];
             if(arg=="--tamper") corrupt=true;
+            else if(arg=="--replay") replay=true;
             else if(arg=="--tcp6") tcp=true;
             else return 2;
         }
         Experiment experiment(argv[1],corrupt,tcp);
+        experiment.replay=replay;
         bool ok=experiment.run();
         Simulator::Destroy();
         return ok ? 0 : 1;
