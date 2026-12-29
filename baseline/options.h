@@ -3,6 +3,7 @@
 #include <stdexcept>
 #include <string>
 struct Options {
+    std::string radio;
     bool tcp=false,tamper=false,replay=false;
     int delay=2,rate=10,seed=1,loss=0,extra=0,samples=1;
     static int number(std::string s,int low,int high) {
@@ -22,6 +23,7 @@ struct Options {
             else if (arg=="--replay") replay=true;
             else if (key=="--delay-ms") delay=number(value,1,100);
             else if (key=="--rate-mbps") rate=number(value,1,1000);
+            else if (key=="--radio" && (value=="lte"||value=="6lowpan")) radio=value;
             else if (key=="--extra") extra=number(value,0,48);
             else if (key=="--samples") samples=number(value,1,100);
             else if (key=="--seed") seed=number(value,1,2147483647);

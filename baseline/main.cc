@@ -1,3 +1,4 @@
+#include "radio.h"
 #include "sensor.h"
 #include "options.h"
 #include "metrics.h"
@@ -35,6 +36,8 @@ struct Station {
 };
 
 struct Experiment {
+    std::unique_ptr<Radio> radio;
+    std::map<Id,Id> targets;
     Metrics metrics;
     Options options;
     int count;
@@ -278,10 +281,8 @@ struct Experiment {
             confirmed.emplace(id,from);
             for (int seq=0;seq<options.samples;++seq) {
                 Simulator::Schedule(MilliSeconds(10*seq),[this,id,from,seq] {
-                    auto& src=nodes.at(id);
-                    string data=src.sensor->sample(id,seq);
-                    samples[{id,seq}]=data;
-                    send(id,from,'D',from,payload(src.sessions.at(from),data));
+                    if (radio) radio->sample(id,seq);
+                    else forward(id,nodes.at(id).sensor->sample(id,seq));
                 });
             }
             std::cout << Simulator::Now().GetSeconds() << "s confirmed " << +id << " -> " << +from << "\n";
@@ -387,8 +388,20 @@ struct Experiment {
         for (auto [a,b] : expected)
             Simulator::Schedule(MilliSeconds(scale*(1000+options.extra*20)),[this,a,b]{ send(a,owner(a),'Q',b); });
     }
+    void forward(Id id,const string& data) {
+        auto dst=targets.at(id);
+        int seq=std::stoi(data.substr(data.find(',')+1));
+        samples[{id,seq}]=data;
+        send(id,dst,'D',dst,payload(nodes.at(id).sessions.at(dst),data));
+    }
     bool run() {
-        auto start = nodes.at(1).tcp ? Seconds(2) : Seconds(0);
+        if (!options.radio.empty())
+            radio=std::make_unique<Radio>(options.radio=="lte",[this](Id id,string data){ forward(id,data); });
+        for(auto [a,b]:expected) {
+            targets[a]=b;
+            if (radio) radio->attach(a,nodes.at(a).node);
+        }
+        auto start = (nodes.at(1).tcp || radio) ? Seconds(2) : Seconds(0);
         Simulator::Schedule(start,&Experiment::schedule,this);
         double duration=(2+options.extra*.02+options.samples*.01-.01)*std::max((options.delay+1)/2,(10+options.rate-1)/options.rate);
         Simulator::Stop(start+Seconds(duration));
