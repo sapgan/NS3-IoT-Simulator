@@ -508,12 +508,12 @@ struct Experiment {
     }
     bool run() {
         if (!options.radio.empty())
-            radio=std::make_unique<Radio>(options.radio=="lte",[this](Id id,string data){ forward(id,data); });
+            radio=std::make_unique<Radio>(options.radio,[this](Id id,string data){ forward(id,data); });
         for(auto [a,b]:expected) {
             targets[a]=b;
             if (radio) radio->attach(a,nodes.at(a).node);
         }
-        auto start = (nodes.at(1).tcp || radio) ? Seconds(2) : Seconds(0);
+        auto start = options.radio=="zigbee" ? Seconds(7) : (nodes.at(1).tcp || radio) ? Seconds(2) : Seconds(0);
         Simulator::Schedule(start,&Experiment::schedule,this);
         double duration=(2+options.extra*.02+options.samples*.01-.01)*std::max((options.delay+1)/2,(10+options.rate-1)/options.rate);
         Simulator::Stop(start+Seconds(duration));

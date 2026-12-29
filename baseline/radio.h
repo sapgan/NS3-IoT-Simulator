@@ -1,5 +1,6 @@
 #pragma once
 #include "sensor.h"
+#include "zigbee.h"
 #include <ns3/lte-module.h>
 #include <ns3/lr-wpan-helper.h>
 #include <ns3/sixlowpan-helper.h>
@@ -23,6 +24,9 @@ class Radio {
     std::unique_ptr<ns3::LrWpanHelper> pan;
     std::function<void(Id,std::string)> deliver;
     bool cellular;
+    bool useZigbee;
+    std::map<Id,std::unique_ptr<ZigbeeLink>> zig;
+
 
     void read(Id id,ChannelSocket s) {
         while (auto packet=s->Recv()) {
@@ -32,9 +36,10 @@ class Radio {
         }
     }
 public:
-    Radio(bool cell,std::function<void(Id,std::string)> callback):
-        deliver(std::move(callback)),cellular(cell) {
+    Radio(const std::string& mode,std::function<void(Id,std::string)> callback):
+        deliver(std::move(callback)),cellular(mode=="lte"),useZigbee(mode=="zigbee") {
         using namespace ns3;
+        if (useZigbee) return;
         if (!cellular) {
             pan=std::make_unique<LrWpanHelper>();
             return;
@@ -60,6 +65,11 @@ public:
         stack.Install(device);
         sensors[id]=CreateObject<Sensor>();
         device->AddApplication(sensors[id]);
+        if (useZigbee) {
+            mobility.Install(station);
+            zig[id]=std::make_unique<ZigbeeLink>(device,station,[this,id](std::string data){ deliver(id,data); });
+            return;
+        }
         tx[id]=Socket::CreateSocket(device,UdpSocketFactory::GetTypeId());
         rx[id]=Socket::CreateSocket(station,UdpSocketFactory::GetTypeId());
         if (cellular) {
@@ -92,6 +102,7 @@ public:
     void sample(Id id,int seq) {
         auto data=sensors.at(id)->sample(id,seq);
         auto p=ns3::Create<ns3::Packet>(reinterpret_cast<const uint8_t*>(data.data()),data.size());
+        if (useZigbee) return zig.at(id)->send(p);
         if (tx.at(id)->SendTo(p,0,destinations.at(id))<0) throw std::runtime_error("radio send");
     }
 };

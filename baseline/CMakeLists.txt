@@ -29,6 +29,7 @@ add_test(NAME batch COMMAND iot network-evolve --tcp6 --extra=4 --samples=5 --re
 add_test(NAME lte COMMAND iot private-test-1 --radio=lte --tcp6)
 add_test(NAME lte-ipv4 COMMAND iot network-evolve --radio=lte)
 add_test(NAME lowpan COMMAND iot network-evolve --radio=6lowpan --tcp6)
+add_test(NAME zigbee COMMAND iot network-evolve --radio=zigbee --tcp6 --samples=3)
 add_test(NAME validator-sync COMMAND iot private-test-1 --outage --tcp6)
 add_test(NAME gateway-retry COMMAND iot network-evolve --outage --tcp6)
 add_test(NAME lifecycle COMMAND iot private-test-1 --lifecycle --tcp6)
