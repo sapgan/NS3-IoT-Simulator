@@ -1,0 +1,5 @@
+[
+  {"scenario":"private-test-1","args":["--tcp6","--seed=19","--rate-mbps=5","--delay-ms=5"]},
+  {"scenario":"network-evolve","args":["--tcp6","--seed=2"]},
+  {"scenario":"puf-test-1","args":["--seed=42"]}
+]
