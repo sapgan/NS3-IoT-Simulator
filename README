@@ -1,12 +1,13 @@
   An IoT Simulator built for the NS3 which supports blockchain functionalities.
 
-  Chapter 5 functional reconstruction (Docker, ns-3.37)
+  Recovered simulator (Docker, ns-3.48, C++23)
 
     docker build -f baseline/Dockerfile -t iot-baseline .
     docker run --rm --network none iot-baseline
 
   See baseline/README.md for individual experiments, checks and limitations.
-  This runner is independent of the legacy ns-3.25 Waf build.
+  Uses the original Block and Blockchain models through CMake.
+  The historical ns-3.25 Waf instructions below apply only to the old tree.
 
   #Legacy installation:
     1) Install crypto++ library (install from standard repos or build it yourself)

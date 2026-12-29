@@ -1,5 +1,8 @@
 [
   {"scenario":"private-test-1","args":["--tcp6","--seed=19","--rate-mbps=5","--delay-ms=5"]},
-  {"scenario":"network-evolve","args":["--tcp6","--seed=2"]},
-  {"scenario":"puf-test-1","args":["--seed=42"]}
+  {"scenario":"network-evolve","args":["--tcp6","--seed=2","--radio=zigbee","--samples=3"]},
+  {"scenario":"puf-test-1","args":["--seed=42"]},
+  {"scenario":"private-test-1","args":["--tcp6","--radio=lte"]},
+  {"scenario":"network-evolve","args":["--tcp6","--radio=6lowpan"]},
+  {"scenario":"puf-test-1","args":["--tcp6","--extra=12","--mean-block-ms=2","--seed=9"]}
 ]
