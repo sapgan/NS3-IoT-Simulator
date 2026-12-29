@@ -5,5 +5,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends cmake make && r
 COPY src/applications/model/blockchain.* src/applications/model/
 COPY baseline baseline/
 RUN cmake -S baseline -B build && cmake --build build -j2 && cmake --install build
+RUN install -d -o nobody build/Testing
+ENV PYTHONDONTWRITEBYTECODE=1
 USER nobody
 CMD ["sh", "baseline/test.sh"]
