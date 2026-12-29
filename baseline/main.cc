@@ -1,3 +1,4 @@
+#include "transport.h"
 #include "blockchain.h"
 #include <ns3/ipv6-address.h>
 #include "auth.h"
@@ -14,6 +15,7 @@ using namespace auth;
 struct Station {
     Ptr<Node> node = CreateObject<Node>();
     Ptr<Socket> socket;
+    Ptr<PeerTransport> tcp;
     Ipv4Address address;
     Key identity = generate();
     std::map<Id,string> registry, heads, pending, sessions;
@@ -36,7 +38,7 @@ struct Experiment {
         while (n > count) n = parent.at(n);
         return n;
     }
-    Experiment(string mode, bool corrupt): tamper(corrupt) {
+    Experiment(string mode, bool corrupt, bool tcp): tamper(corrupt) {
         if (mode == "private-test-1") {
             count = 6;
             for (int i=1; i<=count; ++i)
@@ -69,6 +71,23 @@ struct Experiment {
         PointToPointHelper link;
         link.SetDeviceAttribute("DataRate",StringValue("10Mbps"));
         link.SetChannelAttribute("Delay",StringValue("2ms"));
+        if (tcp) {
+            std::map<Id,std::map<Id,Ipv6Address>> graph;
+            Ipv6AddressHelper ip;
+            ip.SetBase(Ipv6Address("2001:db8::"),Ipv6Prefix(64));
+            for (auto [a,b]:edges) {
+                auto iface=ip.Assign(link.Install(nodes.at(a).node,nodes.at(b).node));
+                graph[a][b]=iface.GetAddress(1,1);
+                graph[b][a]=iface.GetAddress(0,1);
+                ip.NewNetwork();
+            }
+            for (auto& [id,s]:nodes) {
+                s.tcp=CreateObject<PeerTransport>();
+                s.node->AddApplication(s.tcp);
+                s.tcp->setup(id,graph,[this,id](string frame){ handle(id,frame); });
+            }
+            return;
+        }
         Ipv4AddressHelper ip;
         ip.SetBase("10.0.0.0","255.255.255.252");
         for (auto [a,b] : edges) {
@@ -93,6 +112,7 @@ struct Experiment {
         frame += body;
         frame += sign(src.identity,frame);
         if (tamper && op == 'S') frame.back() ^= 1;
+        if (src.tcp) return src.tcp->send(frame);
         auto packet = Create<Packet>(bytes(frame),frame.size());
         if (src.socket->SendTo(packet,0,InetSocketAddress(nodes.at(to).address,5555)) < 0)
             throw std::runtime_error("send failed");
@@ -102,6 +122,10 @@ struct Experiment {
         while (auto packet = socket->Recv()) {
             string raw(packet->GetSize(),0);
             packet->CopyData(bytes(raw),raw.size());
+            handle(id,raw);
+        }
+    }
+    void handle(Id id,const string& raw) {
             if (raw.size()<260 || Id(raw[2])!=id) throw std::runtime_error("invalid frame");
             Id from = raw[1], who = raw[3];
             auto& s = nodes.at(id);
@@ -110,10 +134,9 @@ struct Experiment {
             if (raw[0]=='S' && !s.registry.count(from)) {
                 s.pending[from] = raw;
                 send(id,owner(id),'Q',from);
-                continue;
+                return;
             }
             process(id,from,who,body,raw);
-        }
     }
 
     void process(Id id, Id from, Id who, const string& body, const string& raw) {
@@ -228,7 +251,8 @@ struct Experiment {
             chain.GetCurrentTopBlock()->GetMinerId(),block.size(),now,{{member,entry}},now));
     }
 
-    bool run() {
+    std::set<Pair> absent;
+    void schedule() {
         if (count==6) {
             for (int v=2; v<=count; ++v)
                 Simulator::Schedule(MilliSeconds(1),[this,v] {
@@ -242,14 +266,17 @@ struct Experiment {
                 send(id,p,p>count ? 'G' : 'R',id,encode(nodes.at(id).identity));
             });
         }
-        std::set<Pair> absent;
         if (count==6) {
             absent.emplace(13,14);
             Simulator::Schedule(MilliSeconds(350),[this]{ send(13,5,'Q',14); });
         }
         for (auto [a,b] : expected)
             Simulator::Schedule(Seconds(1),[this,a,b]{ send(a,owner(a),'Q',b); });
-        Simulator::Stop(Seconds(2));
+    }
+    bool run() {
+        auto start = nodes.at(1).tcp ? Seconds(2) : Seconds(0);
+        Simulator::Schedule(start,&Experiment::schedule,this);
+        Simulator::Stop(start+Seconds(2));
         Simulator::Run();
         bool ok = missing==absent;
         ok &= forwarded==(count==2 ? 6 : 0);
@@ -268,7 +295,7 @@ struct Experiment {
         }
         for (auto& [id,s] : nodes) {
             ok &= s.pending.empty();
-            s.socket->Close();
+            if (s.socket) s.socket->Close();
         }
         if (tamper) ok &= rejected==int(expected.size()) && delivered.empty() && confirmed.empty();
         else ok &= rejected==0 && delivered==expected && confirmed==expected;
@@ -281,9 +308,16 @@ struct Experiment {
 };
 
 int main(int argc,char** argv) {
-    if (argc<2 || argc>3 || (argc==3 && string(argv[2])!="--tamper")) return 2;
+    if (argc<2 || argc>4) return 2;
     try {
-        Experiment experiment(argv[1],argc==3);
+        bool corrupt=false,tcp=false;
+        for(int i=2;i<argc;++i) {
+            string arg=argv[i];
+            if(arg=="--tamper") corrupt=true;
+            else if(arg=="--tcp6") tcp=true;
+            else return 2;
+        }
+        Experiment experiment(argv[1],corrupt,tcp);
         bool ok=experiment.run();
         Simulator::Destroy();
         return ok ? 0 : 1;
