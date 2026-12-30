@@ -47,10 +47,13 @@ void Experiment::schedule() {
         });
     }
     int t=20;
-    for (auto [id,p] : parent) {
+    std::vector<Pair> order(parent.begin(),parent.end());
+    if (!options.attachments.empty())
+        std::stable_partition(order.begin(),order.end(),[this](auto item){return gateways.count(item.first);});
+    for (auto [id,p] : order) {
         t+=20;
         if (id>=16 && count==6 && t==500) t+=20;
-        Simulator::Schedule(MilliSeconds(scale*(id==14 ? 500 : t)),[this,id,p] {
+        Simulator::Schedule(MilliSeconds(scale*(count==6 && id==14 ? 500 : t)),[this,id,p] {
             send(id,p,p>count ? 'G' : 'R',id,encode(nodes.at(id).identity));
         });
     }

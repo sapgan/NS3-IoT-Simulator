@@ -1,9 +1,11 @@
 #pragma once
 #include <algorithm>
+#include <map>
 #include <charconv>
 #include <stdexcept>
 #include <string>
 struct Options {
+    std::map<int,int> attachments;
     std::string radio;
     bool lifecycle=false,outage=false,tcp=false,tamper=false,replay=false;
     int cryptoUs=0,txNj=0,rxNj=0,blockMs=0,meanMs=0;
@@ -24,7 +26,12 @@ struct Options {
             std::string arg=argv[i];
             auto key=arg.substr(0,arg.find('='));
             auto value=arg.substr(key.size()+(key.size()<arg.size()));
-            if (arg=="--lifecycle") lifecycle=true;
+            if (key=="--attach") {
+                auto colon=value.find(':');
+                if (colon==std::string::npos) throw std::invalid_argument("expected child:parent");
+                attachments[number(value.substr(0,colon),1,255)]=number(value.substr(colon+1),1,255);
+            }
+            else if (arg=="--lifecycle") lifecycle=true;
             else if (arg=="--outage") outage=true;
             else if (arg=="--tcp6") tcp=true;
             else if (arg=="--tamper") tamper=true;

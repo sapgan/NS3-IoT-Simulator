@@ -48,6 +48,13 @@ struct Topology {
             parent[id]=count==2 ? Id(i%2 ? 3 : 9) : Id(2+i%(count-1));
             if (i%2==0) expected.emplace(id-1,id);
         }
+        for (auto [child,dst]:opts.attachments) {
+            const std::set<int> hubs{3,7,9};
+            if (!parent.count(child) || opts.lifecycle || opts.outage ||
+                (count==2 ? (hubs.count(child) || !hubs.count(dst)) : dst>count || (count==6 && dst==1)))
+                throw std::invalid_argument("invalid endpoint attachment");
+            parent[child]=dst;
+        }
         for (auto [id,p] : parent) edges.emplace_back(id,p);
         for (auto [id,p]:parent) if (p>count) gateways.insert(p);
     }

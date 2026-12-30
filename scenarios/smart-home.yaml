@@ -1,0 +1,5 @@
+scenario: network-evolve
+radio: zigbee
+samples: 3
+attachments:
+  "5": 7
