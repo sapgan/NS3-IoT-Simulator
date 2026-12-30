@@ -6,7 +6,7 @@ import {Playback} from './Playback'
 import './style.css'
 
 export type Result={id:number,case:Config,events:string[],metrics:Record<string,number>,ok:boolean}
-const initial:Config={scenario:'network-evolve',seed:1,samples:3,delay_ms:2,extra:0,radio:'local',tcp6:true,attachments:{}}
+const initial:Config={consensus:'majority',signature:'rsa',scenario:'network-evolve',seed:1,samples:3,delay_ms:2,extra:0,radio:'local',tcp6:true,attachments:{}}
 const names:Record<string,string>={'network-evolve':'Gateway clusters','private-test-1':'Private blockchain','puf-test-1':'PUF identities'}
 function App(){
  const [c,set]=useState(initial), [busy,start]=useState(false), [result,show]=useState<Result>()
@@ -41,6 +41,8 @@ function App(){
  <label>Scenario<select value={c.scenario} onChange={e=>change({...initial,scenario:e.target.value})}>{Object.entries(names).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
  <label>Sensor link<select value={c.radio} onChange={e=>change({...c,radio:e.target.value})}>{['local','lte','zigbee','6lowpan'].map((k,i)=><option key={k} value={k}>{['Local','LTE','Zigbee','6LoWPAN'][i]}</option>)}</select></label>
  <label>Transport<select value={String(c.tcp6)} onChange={e=>change({...c,tcp6:e.target.value==='true'})}><option value="true">TCP / IPv6</option><option value="false">UDP / IPv4</option></select></label>
+ <label>Consensus<select value={c.consensus} onChange={e=>change({...c,consensus:e.target.value})}>{['majority','poa','raft','pbft'].map(k=><option key={k} disabled={k==='pbft'&&c.scenario==='network-evolve'}>{k}</option>)}</select></label>
+ <label>Signature<select value={c.signature} onChange={e=>change({...c,signature:e.target.value})}><option value="rsa">RSA / SHA-256</option><option value="pss">RSA-PSS</option></select></label>
  <div className="fields">{(['samples','delay_ms','extra','seed'] as const).map((k,i)=><label key={k}>{['Samples','Delay (ms)','Extra sensors','Seed'][i]}<input type="number" min={i===2?0:1} max={[100,100,48,2147483647][i]} value={c[k]} onChange={e=>{if(e.target.validity.valid)change({...c,[k]:+e.target.value,...(k==='extra'?{attachments:{}}:{})})}}/></label>)}</div>
  </fieldset></section></div>
  <section><div className="bar"><Activity size={18}/>Results

@@ -11,6 +11,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 class Case(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     scenario: Literal["private-test-1","network-evolve","puf-test-1"]
+    consensus: Literal["majority","poa","raft","pbft"] = "majority"
+    signature: Literal["rsa","pss"] = "rsa"
     seed: int = Field(1, ge=1, le=2147483647)
     extra: int = Field(0, ge=0, le=48)
     samples: int = Field(1, ge=1, le=100)
@@ -29,6 +31,10 @@ class Case(BaseModel):
 
     @model_validator(mode="after")
     def compatible(self):
+        if self.consensus=="pbft" and self.scenario=="network-evolve":
+            raise ValueError("PBFT requires at least four validators")
+        if self.consensus!="majority" and self.fixture in ("lifecycle","outage"):
+            raise ValueError("fixture requires majority")
         if self.block_ms and self.mean_block_ms:
             raise ValueError("choose one proposal delay")
         if self.fixture in ("outage","lifecycle"):
@@ -49,7 +55,7 @@ class Case(BaseModel):
         return self
 
     def command(self):
-        args=["iot",self.scenario]
+        args=["iot",self.scenario,"--consensus="+self.consensus,"--signature="+self.signature]
         for key,value in self.model_dump().items():
             if type(value) is int:
                 args.append(f"--{key.replace('_','-')}={value}")

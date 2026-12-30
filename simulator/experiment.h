@@ -82,7 +82,7 @@ struct Experiment : Topology {
 
     void propose(Id v, Id issuer, const string& block);
 
-    void vote(Id v,Id voter,const string& digest);
+    void vote(Id v,Id voter,const string& digest,char phase='Y');
 
     void append(Id v, Id issuer, const string& block);
 

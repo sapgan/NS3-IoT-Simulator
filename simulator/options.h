@@ -6,6 +6,7 @@
 #include <string>
 struct Options {
     std::map<int,int> attachments;
+    std::string consensus="majority",signature="rsa";
     std::string radio;
     bool lifecycle=false,outage=false,tcp=false,tamper=false,replay=false;
     int cryptoUs=0,txNj=0,rxNj=0,blockMs=0,meanMs=0;
@@ -43,6 +44,8 @@ struct Options {
             else if (key=="--mean-block-ms") meanMs=number(value,0,100);
             else if (key=="--delay-ms") delay=number(value,1,100);
             else if (key=="--rate-mbps") rate=number(value,1,1000);
+            else if (key=="--consensus" && (value=="majority"||value=="poa"||value=="raft"||value=="pbft")) consensus=value;
+            else if (key=="--signature" && (value=="rsa"||value=="pss")) signature=value;
             else if (key=="--radio" && (value=="lte"||value=="6lowpan"||value=="zigbee")) radio=value;
             else if (key=="--extra") extra=number(value,0,48);
             else if (key=="--samples") samples=number(value,1,100);
@@ -50,6 +53,8 @@ struct Options {
             else if (key=="--loss-ppm") loss=number(value,0,1000000);
             else throw std::invalid_argument("unknown argument: "+arg);
         }
+        if (consensus!="majority" && (outage || lifecycle)) throw std::invalid_argument("fixtures require majority");
+        if (consensus=="pbft" && std::string(argv[1])=="network-evolve") throw std::invalid_argument("PBFT requires at least four validators");
         if (blockMs && meanMs) throw std::invalid_argument("choose fixed or geometric block time");
         if (tamper && replay) throw std::invalid_argument("replay requires a valid session");
     }
