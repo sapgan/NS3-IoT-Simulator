@@ -82,6 +82,7 @@ bool Experiment::run() {
     auto start = options.radio=="zigbee" ? Seconds(7) : (nodes.at(1).tcp || radio) ? Seconds(2) : Seconds(0);
     Simulator::Schedule(start,&Experiment::schedule,this);
     double duration=(2+options.extra*.02+options.samples*.01-.01)*options.scale();
+    if (options.radio=="6lowpan") duration+=.25*targets.size();
     if (options.radio=="lorawan-airtime") duration+=options.samples*.1;
     Simulator::Stop(start+Seconds(duration));
     Simulator::Run();

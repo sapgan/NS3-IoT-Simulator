@@ -134,7 +134,9 @@ void Experiment::process(Id id, Id from, Id who, const string& body, const strin
         if (who!=id || body!=hash("ack"+s.sessions.at(from))) throw std::runtime_error("bad ack");
         confirmed.emplace(id,from);
         for (int seq=0;seq<options.samples;++seq) {
-            Simulator::Schedule(MilliSeconds(10*seq),[this,id,from,seq] {
+            // Space neighboring PANs during address resolution on the shared channel.
+            auto offset=options.radio=="6lowpan" ? 250*std::distance(targets.begin(),targets.find(id)) : 0;
+            Simulator::Schedule(MilliSeconds(offset+10*seq),[this,id,from,seq] {
                 if (radio) radio->sample(id,seq);
                 else forward(id,nodes.at(id).sensor->sample(id,seq));
             });
