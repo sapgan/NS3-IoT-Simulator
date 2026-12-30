@@ -2,10 +2,10 @@
 
   Recovered simulator (Docker, ns-3.48, C++23)
 
-    docker build -f baseline/Dockerfile -t iot-baseline .
+    docker build -f simulator/Dockerfile -t iot-baseline .
     docker run --rm --network none iot-baseline
 
-  See baseline/README.md for individual experiments, checks and limitations.
+  See simulator/README.md for individual experiments, checks and limitations.
   Uses the original Block and Blockchain models through CMake.
   The historical ns-3.25 Waf instructions below apply only to the old tree.
 

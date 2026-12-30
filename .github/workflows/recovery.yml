@@ -11,7 +11,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Build recovered simulator
-        run: docker build -f baseline/Dockerfile -t iot-baseline .
+        run: docker build -f simulator/Dockerfile -t iot-baseline .
       - name: Run regression suite
         run: docker run --rm --network none iot-baseline
       - name: Produce experiment reports
@@ -19,7 +19,7 @@ jobs:
           mkdir recovery-results
           docker run --rm --network none --user "$(id -u):$(id -g)" \
             -v "$PWD/recovery-results:/out" iot-baseline \
-            python3 baseline/sweep.py baseline/experiments.json /out
+            python3 simulator/sweep.py simulator/experiments.json /out
       - uses: actions/upload-artifact@v4
         if: always()
         with:

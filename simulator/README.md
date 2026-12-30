@@ -5,7 +5,7 @@ The image builds the original Block and Blockchain classes alongside the recover
 station applications. It runs the suite as an unprivileged user without network access.
 
 ```powershell
-docker build -f baseline/Dockerfile -t iot-baseline .
+docker build -f simulator/Dockerfile -t iot-baseline .
 docker run --rm --network none iot-baseline
 docker run --rm --network none iot-baseline iot private-test-1 --tcp6
 docker run --rm --network none iot-baseline iot network-evolve --radio=zigbee --tcp6 --samples=3
@@ -22,14 +22,14 @@ for repeat runs if the pinned package revision leaves the mirror.
 
 ```powershell
 New-Item -ItemType Directory -Force recovery-results
-docker run --rm --network none -v "${PWD}/recovery-results:/out" iot-baseline python3 baseline/sweep.py baseline/experiments.json /out
+docker run --rm --network none -v "${PWD}/recovery-results:/out" iot-baseline python3 simulator/sweep.py simulator/experiments.json /out
 ```
 
 The output directory receives report.html, runs.json and runs.csv. Each row in
 [experiments.json](experiments.json) starts a fresh process. To use another file
 without rebuilding, add a read-only volume such as
 `-v "${PWD}/custom.json:/cases.json:ro"` before the image name and substitute
-`/cases.json` for `baseline/experiments.json`. The sweep returns nonzero if a
+`/cases.json` for `simulator/experiments.json`. The sweep returns nonzero if a
 run fails and includes the error in the report. The CI workflow also uses this runner.
 
 | Option | Meaning |
