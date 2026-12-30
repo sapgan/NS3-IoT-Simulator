@@ -75,6 +75,17 @@ void Experiment::append(Id v, Id issuer, const string& block) {
     s.validator().history[issuer].push_back(char(member)+key);
     if (block.substr(0,32)!=head || !s.registry.emplace(member,key).second)
         throw std::runtime_error("broken chain or duplicate");
+    auto hex=[](const string& bytes) {
+        string result;
+        for (unsigned char byte:bytes) {
+            result+="0123456789abcdef"[byte>>4];
+            result+="0123456789abcdef"[byte&15];
+        }
+        return result;
+    };
+    if (v==issuer)
+        std::cout<<"commit "<<Metrics::now()<<" "<<+issuer<<" "<<s.validator().history[issuer].size()
+                 <<" "<<+member<<" "<<hex(hash(block))<<" "<<hex(head)<<"\n";
     head = hash(block);
     metrics.commit(member,v==issuer);
     auto& chain = s.validator().chains[issuer];
