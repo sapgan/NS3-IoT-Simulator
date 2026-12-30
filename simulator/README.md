@@ -72,7 +72,7 @@ measurements can be inferred from those lines.
   and NWK delivery. This first hop carries plaintext synthetic readings. The
   station-to-station path uses point-to-point links. Counts in reports exclude
   radio peripherals. Zigbee APS profiles and physical PUFs are outside the model.
-* [Protocol](main.cc) coordinates signed enrollment, certificate changes, key
+* [Protocol](protocol.cc) coordinates signed enrollment, certificate changes, key
   lookup, RSA-OAEP session setup and AES-256-GCM readings. Enrollment trust
   is provisioned out of band. Keys are fresh for every run. The receiver checks
   sequence numbers and the experiment compares decrypted values with sent samples.
