@@ -10,6 +10,7 @@
 #include <vector>
 #include <map>
 #include "ns3/address.h"
+#include "ns3/ipv6-address.h"
 #include <algorithm>
 
 namespace ns3 {
@@ -162,9 +163,9 @@ enum ManufacturerID getManufacturerEnum(uint32_t n);
 class Block
 {
 public:
-        // static blockDataTuple emptyBlockData = {0, 0, Ipv6Address("0::0::0::0"), "" ,""};
+        // static blockDataTuple emptyBlockData = {0, 0, Ipv6Address::GetAny(), "" ,""};
         Block (int blockHeight, int minerId, int parentBlockMinerId = 0, int blockSizeBytes = 0,
-               double timeCreated = 0, std::map<int, blockDataTuple> blockDataMap = std::map<int, blockDataTuple>(), double timeReceived = 0, Ipv6Address receivedFromIpv6Address = Ipv6Address("0::0::0::0"));
+               double timeCreated = 0, std::map<int, blockDataTuple> blockDataMap = std::map<int, blockDataTuple>(), double timeReceived = 0, Ipv6Address receivedFromIpv6Address = Ipv6Address::GetAny());
         Block ();
         Block (const Block &blockSource); // Copy constructor
         virtual ~Block (void);

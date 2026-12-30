@@ -1,6 +1,15 @@
   An IoT Simulator built for the NS3 which supports blockchain functionalities.
 
-  #Installation:
+  Recovered simulator (Docker, ns-3.48, C++23)
+
+    docker build -f simulator/Dockerfile -t iot-baseline .
+    docker run --rm --network none iot-baseline
+
+  See simulator/README.md for individual experiments, checks and limitations.
+  Uses the original Block and Blockchain models through CMake.
+  The historical ns-3.25 Waf instructions below apply only to the old tree.
+
+  #Legacy installation:
     1) Install crypto++ library (install from standard repos or build it yourself)
     2) Install python and python-dev packages (sudo apt-get install python python-dev libgcrypt20-dev).
     3)  sudo apt-get install gdb valgrind gcc g++ python python-dev build-essential mercurial python-setuptools git qt4-dev-tools libqt4-dev cmake libc6-dev libc6-dev-i386 g++-multilib gsl-bin libgsl2 libgsl-dev sqlite sqlite3 libsqlite3-dev 

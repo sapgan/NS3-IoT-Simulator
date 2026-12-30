@@ -504,6 +504,7 @@ IotSensorNode::HandleRead (Ptr<Socket> socket)
              CryptoPP::StringSource publicKeySource(publicKeyStr,true);
              publicKey.BERDecode(publicKeySource);
              m_publicKeys[nodeIp4Address]=publicKey;
+             break;
            }
            case RECEIVE_MESSAGE:
            {
@@ -520,6 +521,7 @@ IotSensorNode::HandleRead (Ptr<Socket> socket)
              {
                NS_LOG_INFO("PublicKey not present.Requesting Public Key");
                //Request Public Key
+               break;
              }
              if(!checkSign(msgBody,signature,nodeIp4Address)){
                NS_LOG_WARN("Message not received from claimed sender "  << nodeIp4Address);

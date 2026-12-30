@@ -1,0 +1,28 @@
+name: IoT recovery
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  simulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build recovered simulator
+        run: docker build -f simulator/Dockerfile -t iot-baseline .
+      - name: Run regression suite
+        run: docker run --rm --network none iot-baseline
+      - name: Produce experiment reports
+        run: |
+          mkdir recovery-results
+          docker run --rm --network none --user "$(id -u):$(id -g)" \
+            -v "$PWD/recovery-results:/out" iot-baseline \
+            python3 simulator/sweep.py simulator/experiments.json /out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: experiment-results
+          path: recovery-results/
+          if-no-files-found: warn

@@ -1,0 +1,5 @@
+**
+!simulator/
+!simulator/**
+!src/applications/model/blockchain.cc
+!src/applications/model/blockchain.h

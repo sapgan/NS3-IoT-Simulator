@@ -39,10 +39,10 @@ Block::Block(int blockHeight, int minerId, int parentBlockMinerId, int blockSize
 
 Block::Block()
 {
-  blockDataTuple blankBlockData = {0, 0, Ipv6Address("0::0::0::0"), "" ,""};
+  blockDataTuple blankBlockData = {0, 0, Ipv6Address::GetAny(), "" ,""};
   std::map<int, blockDataTuple> dataMap;
   dataMap[0] = blankBlockData;
-  Block(0, 0, 0, 0, 0, dataMap, 0, Ipv6Address("0::0::0::0"));
+  Block(0, 0, 0, 0, 0, dataMap, 0, Ipv6Address::GetAny());
 
 }
 
@@ -192,10 +192,10 @@ Blockchain::Blockchain(void)
 {
   m_noStaleBlocks = 0;
   m_totalBlocks = 0;
-  blockDataTuple blankBlockData = {0, 0, Ipv6Address("0::0::0::0"), "" ,""};
+  blockDataTuple blankBlockData = {0, 0, Ipv6Address::GetAny(), "" ,""};
   std::map<int, blockDataTuple> dataMap;
   dataMap[0] = blankBlockData;
-  Block genesisBlock(0, -1, -2, 0, 0, dataMap, 0, Ipv6Address("0::0::0::0"));
+  Block genesisBlock(0, -1, -2, 0, 0, dataMap, 0, Ipv6Address::GetAny());
   AddBlock(genesisBlock);
 }
 
@@ -297,7 +297,7 @@ Blockchain::HasBlock (int height, int minerId) const
 //   std::map<int, Block >::const_iterator it = m_block_map.find(nodeId);
 //   if(it == m_block_map.end())
 //       return it->second;
-//   return Block(-1, -1, -1, -1, -1, -1, "", "", -1, Ipv6Address("0::0::0::0"));
+//   return Block(-1, -1, -1, -1, -1, -1, "", "", -1, Ipv6Address::GetAny());
 //   //return nullptr;
 //
 // }
@@ -338,10 +338,10 @@ Blockchain::ReturnBlock(int height, int minerId)
       return *block_it;
   }
 
-  blockDataTuple blankBlockData = {-1, -1, Ipv6Address("0::0::0::0"), "" ,""};
+  blockDataTuple blankBlockData = {-1, -1, Ipv6Address::GetAny(), "" ,""};
   std::map<int, blockDataTuple> dataMap;
   dataMap[0] = blankBlockData;
-  return Block(-1, -1, -1, -1, -1, dataMap, -1, Ipv6Address("0::0::0::0"));
+  return Block(-1, -1, -1, -1, -1, dataMap, -1, Ipv6Address::GetAny());
 }
 
 
@@ -686,7 +686,11 @@ const char* getMessageName(enum Messages m)
     case SEND_PUBLIC_KEY: return "SEND_PUBLIC_KEY";
     case RECEIVE_PUBLIC_KEY: return "RECEIVE_PUBLIC_KEY";
     case RECEIVE_MESSAGE: return "RECEIVE_MESSAGE";
+    case CREATE_ENTRY: return "CREATE_ENTRY";
+    case UPDATE_ENTRY: return "UPDATE_ENTRY";
+    case DELETE_ENTRY: return "DELETE_ENTRY";
   }
+  return "UNKNOWN";
 }
 
 const char* getMinerType(enum MinerType m)
@@ -699,6 +703,7 @@ const char* getMinerType(enum MinerType m)
     case MALICIOUS_NODE: return "MALICIOUS_NODE";
     case MALICIOUS_NODE_TRIALS: return "MALICIOUS_NODE_TRIALS";
   }
+  return "UNKNOWN";
 }
 
 const char* getBlockBroadcastType(enum BlockBroadcastType m)
@@ -710,6 +715,7 @@ const char* getBlockBroadcastType(enum BlockBroadcastType m)
     case RELAY_NETWORK: return "RELAY_NETWORK";
     case UNSOLICITED_RELAY_NETWORK: return "UNSOLICITED_RELAY_NETWORK";
   }
+  return "UNKNOWN";
 }
 
 const char* getProtocolType(enum ProtocolType m)
@@ -719,6 +725,7 @@ const char* getProtocolType(enum ProtocolType m)
     case STANDARD_PROTOCOL: return "STANDARD_PROTOCOL";
     case SENDHEADERS: return "SENDHEADERS";
   }
+  return "UNKNOWN";
 }
 
 const char* getManufacturerID(enum ManufacturerID m)
@@ -733,6 +740,7 @@ const char* getManufacturerID(enum ManufacturerID m)
     case SILICON: return "SILICON";
     case OTHER: return "OTHER";
   }
+  return "UNKNOWN";
 }
 
 
@@ -746,7 +754,7 @@ enum ManufacturerID getManufacturerEnum(uint32_t n)
     case 3: return ERICSSON;
     case 4: return IBM;
     case 5: return SILICON;
-    case 6: return OTHER;
+    default: return OTHER;
   }
 }
 }// Namespace ns3
