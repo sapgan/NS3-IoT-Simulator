@@ -99,7 +99,7 @@ measurements can be inferred from those lines.
 
 The supported entry point is the CMake target above. The Waf tree, old scratch
 drivers, custom ns-3.25 helpers, legacy Crypto++ applications and attacker
-prototypes remain historical source. This recovery ports behavior and shares
+prototypes are archived under the legacy-ns3-25 tag. This recovery ports behavior and shares
 the original ledger classes. It does not validate those old executables or
 claim equivalent mining, energy, hardware or timing results. The scenarios
 test functional outcomes. Use independently calibrated inputs for research.
