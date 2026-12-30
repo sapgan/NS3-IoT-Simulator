@@ -7,7 +7,7 @@
 struct Options {
     std::map<int,int> attachments;
     std::string consensus="majority",signature="rsa";
-    std::string radio;
+    std::string radio,format="raw";
     bool lifecycle=false,outage=false,tcp=false,tamper=false,replay=false;
     int cryptoUs=0,txNj=0,rxNj=0,blockMs=0,meanMs=0;
     int scale() const {
@@ -46,7 +46,8 @@ struct Options {
             else if (key=="--rate-mbps") rate=number(value,1,1000);
             else if (key=="--consensus" && (value=="majority"||value=="poa"||value=="raft"||value=="pbft")) consensus=value;
             else if (key=="--signature" && (value=="rsa"||value=="pss")) signature=value;
-            else if (key=="--radio" && (value=="lte"||value=="6lowpan"||value=="zigbee")) radio=value;
+            else if (key=="--format" && (value=="raw"||value=="mqtt"||value=="coap")) format=value;
+            else if (key=="--radio" && (value=="lte"||value=="6lowpan"||value=="zigbee"||value=="wifi6"||value=="ble-airtime"||value=="lorawan-airtime"||value=="nr-slot")) radio=value;
             else if (key=="--extra") extra=number(value,0,48);
             else if (key=="--samples") samples=number(value,1,100);
             else if (key=="--seed") seed=number(value,1,2147483647);

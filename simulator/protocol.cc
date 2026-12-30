@@ -142,7 +142,7 @@ void Experiment::process(Id id, Id from, Id who, const string& body, const strin
         std::cout << Simulator::Now().GetSeconds() << "s confirmed " << +id << " -> " << +from << "\n";
         break;
     case 'D': {
-        string data=payload(s.sessions.at(from),body,true);
+        string data=unpack(options.format,payload(s.sessions.at(from),body,true));
         auto comma=data.find(',');
         int seq=std::stoi(data.substr(comma+1));
         if (who!=id || samples.at({from,seq})!=data) throw std::runtime_error("invalid sample");

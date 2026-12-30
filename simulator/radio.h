@@ -1,4 +1,6 @@
 #pragma once
+#include "profiles.h"
+#include <ns3/wifi-module.h>
 #include "sensor.h"
 #include "zigbee.h"
 #include <ns3/lte-module.h>
@@ -23,6 +25,8 @@ class Radio {
     ns3::Ipv4AddressHelper subnet;
     std::unique_ptr<ns3::LrWpanHelper> pan;
     std::function<void(Id,std::string)> deliver;
+    Airtime budget;
+    std::string profile;
     bool cellular;
     bool useZigbee;
     std::map<Id,std::unique_ptr<ZigbeeLink>> zig;
@@ -37,9 +41,10 @@ class Radio {
     }
 public:
     Radio(const std::string& mode,std::function<void(Id,std::string)> callback):
-        deliver(std::move(callback)),cellular(mode=="lte"),useZigbee(mode=="zigbee") {
+        deliver(std::move(callback)),profile(mode),cellular(mode=="lte"),useZigbee(mode=="zigbee") {
         using namespace ns3;
-        if (useZigbee) return;
+        if (profile=="wifi6") subnet.SetBase("172.20.0.0","255.255.255.252");
+        if (profile!="lte" && profile!="6lowpan") return;
         if (!cellular) {
             pan=std::make_unique<LrWpanHelper>();
             return;
@@ -65,6 +70,7 @@ public:
         stack.Install(device);
         sensors[id]=CreateObject<Sensor>();
         device->AddApplication(sensors[id]);
+        if (!cellular && !pan && profile!="wifi6" && !useZigbee) return;
         if (useZigbee) {
             mobility.Install(station);
             zig[id]=std::make_unique<ZigbeeLink>(device,station,[this,id](std::string data){ deliver(id,data); });
@@ -72,7 +78,24 @@ public:
         }
         tx[id]=Socket::CreateSocket(device,UdpSocketFactory::GetTypeId());
         rx[id]=Socket::CreateSocket(station,UdpSocketFactory::GetTypeId());
-        if (cellular) {
+        if (profile=="wifi6") {
+            mobility.Install(station);
+            WifiHelper wifi;
+            wifi.SetStandard(WIFI_STANDARD_80211ax);
+            wifi.SetRemoteStationManager("ns3::ConstantRateWifiManager","DataMode",StringValue("HeMcs0"),
+                "ControlMode",StringValue("OfdmRate6Mbps"));
+            YansWifiPhyHelper phy;
+            phy.SetChannel(YansWifiChannelHelper::Default().Create());
+            WifiMacHelper mac;
+            auto ssid=Ssid("iot-"+std::to_string(id));
+            mac.SetType("ns3::ApWifiMac","Ssid",SsidValue(ssid));
+            auto pair=wifi.Install(phy,mac,station);
+            mac.SetType("ns3::StaWifiMac","Ssid",SsidValue(ssid));
+            pair.Add(wifi.Install(phy,mac,device));
+            auto iface=subnet.Assign(pair);
+            subnet.NewNetwork();
+            destinations[id]=InetSocketAddress(iface.GetAddress(0),7777);
+        } else if (cellular) {
             PointToPointHelper link;
             link.SetDeviceAttribute("DataRate",StringValue("100Mbps"));
             auto iface=subnet.Assign(link.Install(epc->GetPgwNode(),station));
@@ -101,6 +124,11 @@ public:
     }
     void sample(Id id,int seq) {
         auto data=sensors.at(id)->sample(id,seq);
+        auto delay=budget.delay(id,profile,data.size());
+        if (delay.IsStrictlyPositive()) {
+            ns3::Simulator::Schedule(delay,[this,id,data]{deliver(id,data);});
+            return;
+        }
         auto p=ns3::Create<ns3::Packet>(reinterpret_cast<const uint8_t*>(data.data()),data.size());
         if (useZigbee) return zig.at(id)->send(p);
         if (tx.at(id)->SendTo(p,0,destinations.at(id))<0) throw std::runtime_error("radio send");
