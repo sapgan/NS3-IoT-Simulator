@@ -74,7 +74,7 @@ void Experiment::send(Id from, Id to, char op, Id subject, string body) {
     auto& src = nodes.at(from);
     string frame{op,char(from),char(to),char(subject)};
     frame += body;
-    frame += sign(src.identity,frame);
+    frame += sign(src.identity,frame,options.signature=="pss");
     if (tamper && op == 'S') frame.back() ^= 1;
     transmit(from,to,frame);
     if (op=='D' && replay) transmit(from,to,frame);

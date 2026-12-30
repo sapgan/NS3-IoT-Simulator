@@ -5,7 +5,7 @@ void Experiment::process(Id id, Id from, Id who, const string& body, const strin
     char op = raw[0];
     auto k = (op=='S' || op=='A' || op=='D') ? decode(s.registry.at(from)) : trusted.at(from);
     if (op=='R' && s.renewal.count(from)) k=s.renewal.at(from);
-    if (!verify(k,raw.substr(0,raw.size()-256),raw.substr(raw.size()-256))) {
+    if (!verify(k,raw.substr(0,raw.size()-256),raw.substr(raw.size()-256),options.signature=="pss")) {
         if (op!='S') throw std::runtime_error("bad control signature");
         ++rejected;
         return;
@@ -74,7 +74,7 @@ void Experiment::process(Id id, Id from, Id who, const string& body, const strin
         string request{'G',char(who),char(from),char(who)};
         request += encode(trusted.at(who));
         if (body.size()!=request.size()+256 || body.compare(0,request.size(),request)!=0 ||
-            !verify(trusted.at(who),request,body.substr(request.size())))
+            !verify(trusted.at(who),request,body.substr(request.size()),options.signature=="pss"))
             throw std::runtime_error("invalid child enrollment");
         enroll(id,who,request.substr(4));
         break;
@@ -90,10 +90,11 @@ void Experiment::process(Id id, Id from, Id who, const string& body, const strin
             throw std::runtime_error("invalid issuer");
         propose(id,from,body);
         break;
+    case 'Z':
     case 'Y':
         if (id>count || from>count) throw std::runtime_error("invalid vote");
         if (count==6 && from!=1 && !s.certified.count(from)) { ++denied; break; }
-        vote(id,from,body);
+        vote(id,from,body,op);
         break;
     case 'Q':
         if (owner(from)!=id || !s.registry.count(from)) throw std::runtime_error("unknown client");

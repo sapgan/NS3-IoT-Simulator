@@ -43,13 +43,27 @@ void Experiment::propose(Id v, Id issuer, const string& block) {
         throw std::runtime_error("invalid parent, identity or root");
     if (!s.validator().ballot.propose(issuer,block)) return;
     auto digest=hash(block);
-    for (int peer=1;peer<=count;++peer) if (peer!=v) send(v,peer,'Y',member,digest);
+    if (options.consensus=="raft") {
+        if (v!=issuer) send(v,issuer,'Y',member,digest);
+    } else if (options.consensus!="poa") {
+        for (int peer=1;peer<=count;++peer) if (peer!=v) send(v,peer,'Y',member,digest);
+    }
     vote(v,v,digest);
 }
 
-void Experiment::vote(Id v,Id voter,const string& digest) {
+void Experiment::vote(Id v,Id voter,const string& digest,char phase) {
     auto& s=nodes.at(v);
-    if (!s.validator().ballot.vote(voter,digest,count)) return;
+    auto& ballot=s.validator().ballot;
+    if (ballot.committed.count(digest)) return;
+    auto itBlock=ballot.proposals.find(digest);
+    bool installed=itBlock!=ballot.proposals.end();
+    Id leader=installed?owner(Id(itBlock->second.at(32))):0;
+    auto action=s.validator().policy.step(options.consensus,count,v,leader,voter,phase,digest,installed);
+    if (action.broadcast)
+        for (int peer=1;peer<=count;++peer) if (peer!=v)
+            send(v,peer,action.broadcast,Id(itBlock->second.at(32)),digest);
+    if (!action.finalize) return;
+    ballot.committed.insert(digest);
     const auto& block=s.validator().ballot.proposals.at(digest);
     Id issuer=owner(Id(block.at(32)));
     append(v,issuer,block);

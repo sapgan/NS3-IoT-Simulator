@@ -8,7 +8,7 @@ const scenarios:Record<string,[number,number,number[],number[][]]>={
  'private-test-1':[6,7,[2,2,2,3,6,6,5,5,4],Array.from({length:6},(_,i)=>Array.from({length:i},(_,j)=>[j+1,i+1])).flat()],
  'puf-test-1':[4,100,[3,2,1,1,4,3,4,4],[[1,2],[1,3],[2,4],[3,4]]]
 }
-export type Config={scenario:string,attachments:Record<string,number>,extra:number,radio:string,delay_ms:number,samples:number,seed:number,tcp6:boolean}
+export type Config={consensus:string,signature:string,scenario:string,attachments:Record<string,number>,extra:number,radio:string,delay_ms:number,samples:number,seed:number,tcp6:boolean}
 function Station({data}:NodeProps){
  const Icon=data.kind==='Validator'?ShieldCheck:data.kind==='Gateway'?Router:Cpu
  return <div className={'station '+data.kind+(data.active?' active':'')}>

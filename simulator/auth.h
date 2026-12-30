@@ -40,18 +40,28 @@ inline string hash(string s) {
     require(EVP_Digest(bytes(s), s.size(), bytes(out), nullptr, EVP_sha256(), nullptr) == 1);
     return out;
 }
-inline string sign(Key k, string data) {
+inline string sign(Key k, string data,bool pss=false) {
     std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> ctx(EVP_MD_CTX_new(), EVP_MD_CTX_free);
     size_t n = EVP_PKEY_size(k.get());
     string sig(n, 0);
     require(ctx && EVP_DigestSignInit(ctx.get(), nullptr, EVP_sha256(), nullptr, k.get()) == 1);
+    if (pss) {
+        auto p=EVP_MD_CTX_get_pkey_ctx(ctx.get());
+        require(EVP_PKEY_CTX_set_rsa_padding(p,RSA_PKCS1_PSS_PADDING)>0);
+        require(EVP_PKEY_CTX_set_rsa_pss_saltlen(p,RSA_PSS_SALTLEN_DIGEST)>0);
+    }
     require(EVP_DigestSign(ctx.get(), bytes(sig), &n, bytes(data), data.size()) == 1);
     sig.resize(n);
     return sig;
 }
-inline bool verify(Key k, string data, string sig) {
+inline bool verify(Key k, string data, string sig,bool pss=false) {
     std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> ctx(EVP_MD_CTX_new(), EVP_MD_CTX_free);
     require(ctx && EVP_DigestVerifyInit(ctx.get(), nullptr, EVP_sha256(), nullptr, k.get()) == 1);
+    if (pss) {
+        auto p=EVP_MD_CTX_get_pkey_ctx(ctx.get());
+        require(EVP_PKEY_CTX_set_rsa_padding(p,RSA_PKCS1_PSS_PADDING)>0);
+        require(EVP_PKEY_CTX_set_rsa_pss_saltlen(p,RSA_PSS_SALTLEN_DIGEST)>0);
+    }
     return EVP_DigestVerify(ctx.get(), bytes(sig), sig.size(), bytes(data), data.size()) == 1;
 }
 inline string wrap(Key key, string in, bool decrypt = false) {

@@ -2,6 +2,7 @@
 #include "topology.h"
 #include "blockchain.h"
 #include "ledger.h"
+#include "consensus.h"
 #include "sensor.h"
 #include <ns3/node.h>
 #include <queue>
@@ -14,6 +15,7 @@ public:
     }
     std::map<Id,ns3::Blockchain> chains;
     Ballot ballot;
+    Consensus policy;
     std::map<Id,std::vector<std::string>> history;
     std::queue<std::pair<Id,std::string>> queue;
 };
