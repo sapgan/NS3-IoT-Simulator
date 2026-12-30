@@ -1,6 +1,7 @@
 #include "experiment.h"
 
 int main(int argc,char** argv) {
+    std::cout << std::unitbuf;
     if (argc<2) return 2;
     try {
         Experiment experiment(argv[1],Options(argc,argv));

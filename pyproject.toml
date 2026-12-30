@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=70"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ns3-iot-lab"
+version = "2.0.0"
+requires-python = ">=3.11"
+dependencies = ["pydantic>=2.10,<3","PyYAML>=6,<7","fastapi>=0.115,<1","uvicorn>=0.34,<1","websockets>=14,<19"]
+
+[project.optional-dependencies]
+test = ["httpx","pytest"]
+
+[tool.setuptools]
+packages = ["iotlab"]
