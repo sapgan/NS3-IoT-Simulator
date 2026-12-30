@@ -1,0 +1,36 @@
+name: ns3-iot-lab
+services:
+  api:
+    image: ns3-iot-api:2.0.0
+    build:
+      context: .
+      dockerfile: docker/api.Dockerfile
+      additional_contexts:
+        engine: service:engine
+      args:
+        ENGINE: engine
+    volumes:
+      - results:/data
+    healthcheck:
+      test: ["CMD","python3","-c","import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 8
+  engine:
+    image: ns3-iot-engine:2.0.0
+    build:
+      context: .
+      dockerfile: simulator/Dockerfile
+    command: ["iot","network-evolve"]
+  dashboard:
+    image: ns3-iot-dashboard:2.0.0
+    build:
+      context: .
+      dockerfile: docker/dashboard.Dockerfile
+    ports:
+      - "127.0.0.1:8088:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+volumes:
+  results:
