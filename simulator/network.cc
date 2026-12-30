@@ -91,6 +91,7 @@ void Experiment::transmit(Id from,Id to,string frame) {
 
 void Experiment::wire(Id from,Id to,string frame) {
     auto& src=nodes.at(from);
+    std::cout<<"frame "<<Metrics::now()<<" "<<+from<<" "<<+to<<" "<<frame[0]<<" "<<frame.size()<<"\n";
     if (options.outage && count==6 && to==1 && (frame[0]=='B'||frame[0]=='Y'))
         src.journal.push_back(frame);
     if (src.tcp) return src.tcp->send(frame);

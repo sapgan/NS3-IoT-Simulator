@@ -2,6 +2,7 @@ import {useState,useEffect} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Network,Config} from './Network'
 import {Network as Icon,Play,Download,Plus,RotateCcw,Activity} from 'lucide-react'
+import {Playback} from './Playback'
 import './style.css'
 
 export type Result={id:number,case:Config,events:string[],metrics:Record<string,number>,ok:boolean}
@@ -9,17 +10,19 @@ const initial:Config={scenario:'network-evolve',seed:1,samples:3,delay_ms:2,extr
 const names:Record<string,string>={'network-evolve':'Gateway clusters','private-test-1':'Private blockchain','puf-test-1':'PUF identities'}
 function App(){
  const [c,set]=useState(initial), [busy,start]=useState(false), [result,show]=useState<Result>()
+ const [packet,highlight]=useState<number[]>([]),[live,stream]=useState<string[]>([])
  const [history,list]=useState<Result[]>([]), [error,fail]=useState('')
  const refresh=()=>fetch('/api/runs').then(r=>r.json()).then(list).catch(()=>fail('Cannot reach the simulator service.'))
  useEffect(()=>{void refresh()},[])
- function change(next:Config){set(next);show(undefined);fail('')}
+ function change(next:Config){set(next);highlight([]);stream([]);show(undefined);fail('')}
  function run(){
-  start(true);show(undefined);fail('')
+  start(true);stream([]);show(undefined);fail('')
   const socket=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/api/live')
   let ended=false
   socket.onopen=()=>socket.send(JSON.stringify(c))
   socket.onmessage=e=>{
    const m=JSON.parse(e.data)
+   if(m.event)stream(lines=>[...lines,m.event])
    if(m.result){ended=true;show(m.result);void refresh()}
    if(m.error){ended=true;fail(m.error)}
   }
@@ -31,7 +34,7 @@ function App(){
  {error&&<p role="alert">{error}</p>}
  <div className="layout"><section><div className="bar"><Icon size={18}/>Topology <span>{[11,15,12][Object.keys(names).indexOf(c.scenario)]+c.extra} stations</span>
  <button disabled={busy||c.extra>=48} onClick={()=>change({...c,extra:c.extra+1})}><Plus size={15}/>Sensor</button></div>
- <Network config={c} locked={busy} onChange={change}/>
+ <Network packet={packet} config={c} locked={busy} onChange={change}/>
  </section>
  <section><div className="bar">Configuration<button disabled={busy} onClick={()=>change(initial)}><RotateCcw size={14}/>Reset</button></div>
  <fieldset disabled={busy}>
@@ -44,6 +47,7 @@ function App(){
  {result&&<a download={'run-'+result.id+'.json'} href={'data:application/json;charset=utf-8,'+encodeURIComponent(JSON.stringify(result))}><Download size={16}/>JSON</a>}</div>
  <div className="metrics">{result?<><b>#{result.id} · {result.ok?'Passed':'Failed'}</b>{['registration_ms','auth_ms','lookup_ms','signed_bytes'].map((k,i)=><div key={k}>{['Registration','Authentication','Lookup','Signed bytes'][i]}<strong>{result.metrics[k]?.toFixed(i===3?0:2)??'—'} {i<3?'ms':''}</strong></div>)}</>:busy?'Collecting events…':'Run a simulation or select a saved run below.'}</div>
  </section>
+ { (busy||result)&&<Playback key={result?.id??0} busy={busy} events={result?.events??live} highlight={highlight}/>}
  <section><div className="bar">Recent runs</div><div className="metrics">{history.length?history.slice(0,8).map(h=><button disabled={busy} key={h.id} onClick={async()=>{const data=await (await fetch('/api/runs/'+h.id)).json();change(data.case);show(data)}}>#{h.id} {names[(h as any).scenario]} · {h.ok?'Pass':'Fail'}</button>):'No saved runs yet.'}</div></section>
  </main></>
 }
