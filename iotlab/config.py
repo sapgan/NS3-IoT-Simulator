@@ -25,7 +25,8 @@ class Case(BaseModel):
     tx_nj_byte: int = Field(0, ge=0, le=1000000)
     rx_nj_byte: int = Field(0, ge=0, le=1000000)
     tcp6: bool = True
-    radio: Literal["local","lte","zigbee","6lowpan"] = "local"
+    radio: Literal["local","lte","zigbee","6lowpan","wifi6","ble-airtime","lorawan-airtime","nr-slot"] = "local"
+    format: Literal["raw","mqtt","coap"] = "raw"
     fixture: Literal["normal","tamper","replay","lifecycle","outage"] = "normal"
     attachments: dict[str,int] = Field(default_factory=dict, max_length=64)
 
@@ -55,7 +56,7 @@ class Case(BaseModel):
         return self
 
     def command(self):
-        args=["iot",self.scenario,"--consensus="+self.consensus,"--signature="+self.signature]
+        args=["iot",self.scenario,"--format="+self.format,"--consensus="+self.consensus,"--signature="+self.signature]
         for key,value in self.model_dump().items():
             if type(value) is int:
                 args.append(f"--{key.replace('_','-')}={value}")

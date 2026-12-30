@@ -69,7 +69,7 @@ void Experiment::forward(Id id,const string& data) {
     auto dst=targets.at(id);
     int seq=std::stoi(data.substr(data.find(',')+1));
     samples[{id,seq}]=data;
-    send(id,dst,'D',dst,payload(nodes.at(id).sessions.at(dst),data));
+    send(id,dst,'D',dst,payload(nodes.at(id).sessions.at(dst),header(options.format,seq,data.size())+data));
 }
 
 bool Experiment::run() {
@@ -82,6 +82,7 @@ bool Experiment::run() {
     auto start = options.radio=="zigbee" ? Seconds(7) : (nodes.at(1).tcp || radio) ? Seconds(2) : Seconds(0);
     Simulator::Schedule(start,&Experiment::schedule,this);
     double duration=(2+options.extra*.02+options.samples*.01-.01)*options.scale();
+    if (options.radio=="lorawan-airtime") duration+=options.samples*.1;
     Simulator::Stop(start+Seconds(duration));
     Simulator::Run();
     bool ok = missing==absent;

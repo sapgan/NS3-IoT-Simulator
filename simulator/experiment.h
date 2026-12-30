@@ -1,4 +1,5 @@
 #pragma once
+#include "messages.h"
 #include "stations.h"
 #include <random>
 #include "radio.h"
