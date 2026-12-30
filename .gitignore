@@ -11,3 +11,4 @@ dist/
 *.o
 *.a
 *.so
+*.egg-info/
