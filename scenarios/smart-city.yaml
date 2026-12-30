@@ -1,0 +1,4 @@
+scenario: puf-test-1
+extra: 8
+radio: 6lowpan
+seed: 37
